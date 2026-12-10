@@ -385,6 +385,8 @@ export const api = {
   addNote: (meetingId: string, text: string) => call<Note>('add_note', { meetingId, text }),
   updateNote: (id: number, text: string) => call<null>('update_note', { id, text }),
   deleteNote: (id: number) => call<null>('delete_note', { id }),
+  /** "Mark this moment" in the meeting being listened to (`meetingId`: the live meeting by default). */
+  markMoment: (meetingId?: string) => call<Note>('mark_moment', { meetingId: meetingId ?? null }),
   regenerateReport: (id: string) => call<null>('regenerate_report', { id }),
 
   // Contexte, documents et format du compte rendu

@@ -948,6 +948,46 @@ async fn crashed_meeting_without_segments_ends_at_started_at_and_respects_close_
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// The notepad is saved line by line while listening: after a crash, the meeting closed at the next
+/// start keeps every note as it was typed (outline, time on the transcript, aside), ready for its
+/// summary (#944).
+#[tokio::test]
+async fn crashed_meeting_keeps_its_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("steno.db");
+    let open = || crate::core::Core::new(crate::db::Db::open(&path).unwrap(), Default::default()).unwrap();
+    let core = open();
+    let (m, cache) = insert_crashed_meeting(&core, true, false);
+    for (text, kind, at_s, private) in [
+        ("# Budget", "text", 300.0, false),
+        ("- revoir le devis", "text", 310.0, false),
+        ("", "mark", 2400.0, false),
+        ("Aparté", "text", 2401.0, true),
+    ] {
+        let n = crate::db::NewNote { meeting_id: &m.id, text, source: "user", kind, at_s: Some(at_s), private, ts: None };
+        core.db().insert_note(&n).unwrap();
+    }
+    // The app dies without stopping.
+    drop(core);
+    let core = open();
+    start_up(&core, true).await;
+    let ended = core.db().get_meeting(&m.id).unwrap().unwrap();
+    assert_eq!(ended.status, "ended");
+    let notes: Vec<(String, String, Option<f64>, bool)> =
+        core.db().notes(&m.id).unwrap().into_iter().map(|n| (n.text, n.kind, n.at_s, n.private)).collect();
+    assert_eq!(
+        notes,
+        [
+            ("# Budget".to_string(), "text".to_string(), Some(300.0), false),
+            ("- revoir le devis".into(), "text".into(), Some(310.0), false),
+            ("".into(), "mark".into(), Some(2400.0), false),
+            ("Aparté".into(), "text".into(), Some(2401.0), true),
+        ]
+    );
+    assert_eq!(core.db().public_notes(&m.id).unwrap().len(), 3);
+    std::fs::remove_dir_all(cache).unwrap();
+}
+
 #[test]
 fn stale_meeting_end_is_the_last_sentence_within_the_meeting() {
     use super::session::stale_meeting_end;

@@ -208,8 +208,9 @@ fn markdown_with(
             out.push_str(&format!("- [{}] `{}` {}{} ({v})\n", r.kind, r.reference, r.title.clone().unwrap_or_default(), link));
         }
     }
+    let names = export_names(&d.speakers, segs, lang);
+    out.push_str(&notes_markdown(&db.public_notes(&d.meeting.id)?, segs, &names, lang));
     if !segs.is_empty() {
-        let names = export_names(&d.speakers, segs, lang);
         out.push_str(&format!("\n---\n\n## {}\n\n", crate::i18n::tr(lang, "Transcription", "Transcript")));
         for line in crate::prompts::transcript_with(segs, &names, separator(lang)).lines() {
             out.push_str(line);
@@ -217,6 +218,52 @@ fn markdown_with(
         }
     }
     Ok(out)
+}
+
+/// Seconds before a note (or a marked moment) in which the sentences of the passage it relates to start.
+const PASSAGE_BEFORE_S: f64 = 30.0;
+/// Sentences of that passage shown under the note: the last ones said before it.
+const PASSAGE_SENTENCES: usize = 2;
+
+/// The user's notes as typed (asides left out by the caller), each followed by the passage of the
+/// transcript it relates to. Their headings go two levels down, under the section's.
+fn notes_markdown(notes: &[crate::model::Note], segs: &[Segment], names: &HashMap<String, String>, lang: &str) -> String {
+    if notes.is_empty() {
+        return String::new();
+    }
+    let mut out = format!("\n## {}\n\n", crate::i18n::tr(lang, "Notes prises pendant la réunion", "Notes taken during the meeting"));
+    for n in notes {
+        let at = n.at_s.map(|t| format!(" ({})", crate::prompts::clock(Some(t)))).unwrap_or_default();
+        if n.is_mark() {
+            let label = n.text.trim().replace('\n', " ");
+            let mark = crate::i18n::tr(lang, "Moment marqué", "Marked moment");
+            out.push_str(&format!("- ⏱{at} {mark}{}\n", if label.is_empty() { String::new() } else { format!(" — {label}") }));
+        } else {
+            let mut lines = n.text.trim().lines().filter(|l| !l.trim().is_empty());
+            let Some(first) = lines.next() else { continue };
+            let level = first.len() - first.trim_start_matches('#').len();
+            let first = if (1..=4).contains(&level) {
+                format!("{} {}", "#".repeat(level + 2), first[level..].trim())
+            } else if first.starts_with("- ") || first.starts_with("* ") || first.starts_with("  ") {
+                first.to_string()
+            } else {
+                format!("- {first}")
+            };
+            out.push_str(&format!("{first}{at}\n"));
+            for l in lines {
+                out.push_str(&format!("{l}\n"));
+            }
+        }
+        if let Some(at_s) = n.at_s {
+            let said: Vec<&Segment> =
+                segs.iter().filter(|s| s.t0.is_some_and(|t0| (at_s - PASSAGE_BEFORE_S..=at_s + 1.0).contains(&t0))).collect();
+            for s in &said[said.len().saturating_sub(PASSAGE_SENTENCES)..] {
+                let who = names.get(&s.speaker).cloned().unwrap_or_else(|| export_label(&s.speaker, lang));
+                out.push_str(&format!("  > [{}] {who}{}{}\n", crate::prompts::clock(s.t0), separator(lang), one_line(&s.text)));
+            }
+        }
+    }
+    out
 }
 
 /// [`auto_export_as`] in the plain format: `<dir>/<id>.md`.

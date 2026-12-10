@@ -336,11 +336,59 @@ impl Core {
         std::fs::write(path, self.export_meeting_as(id, format)?).with_context(|| format!("écriture de {}", path.display()))
     }
 
+    /// Adds a line to a meeting's notepad. While the meeting is being listened to, the line takes
+    /// its place on the transcript's timeline, and a line typed during an aside stays private.
     pub fn add_note(&self, meeting_id: &str, text: &str) -> Result<Note> {
         if text.trim().is_empty() {
             bail!("la note est vide");
         }
-        self.inner.db.add_note(meeting_id, text.trim(), "user")
+        let n = self.inner.add_live_note(meeting_id, text.trim(), "user", NOTE_TEXT)?;
+        Ok(n)
+    }
+
+    /// "Mark this moment": a line without text at the current point of the meeting being listened
+    /// to (`meeting_id`, or the live meeting when `None`). Its text, a label, may be typed later.
+    pub fn mark_moment(&self, meeting_id: Option<&str>) -> Result<Note> {
+        let live = self.inner.live_state.lock().unwrap_or_else(|e| e.into_inner()).meeting.as_ref().map(|m| m.id.clone());
+        let id = match (meeting_id, live) {
+            (Some(id), _) => id.to_string(),
+            (None, Some(id)) => id,
+            (None, None) => bail!("aucune réunion en cours pour cette note"),
+        };
+        self.inner.add_live_note(&id, "", "user", NOTE_MARK)
+    }
+
+    /// Changes the text of a note. A line of text left empty is kept until deleted (the notepad
+    /// deletes it); a marked moment may have no text.
+    pub fn update_note(&self, id: i64, text: &str) -> Result<()> {
+        self.inner.db.update_note(id, text)
+    }
+
+    pub fn delete_note(&self, id: i64) -> Result<()> {
+        let meeting = self.inner.db.note_meeting(id)?;
+        self.inner.db.delete_note(id)?;
+        if let Some(meeting_id) = meeting {
+            self.inner.emit(CoreEvent::Notes { meeting_id });
+        }
+        Ok(())
+    }
+}
+
+impl super::Inner {
+    /// Adds a note, placed on the transcript's timeline when `meeting_id` is the meeting being
+    /// listened to (private when an aside is on), and tells the windows.
+    pub(crate) fn add_live_note(&self, meeting_id: &str, text: &str, source: &str, kind: &str) -> Result<Note> {
+        let (live, aside) = {
+            let st = self.live_state.lock().unwrap_or_else(|e| e.into_inner());
+            (st.meeting.as_ref().is_some_and(|m| m.id == meeting_id) && st.state != "idle", st.aside)
+        };
+        let at_s = if live { self.db.timeline_at(meeting_id, jiff::Timestamp::now())? } else { None };
+        if kind == NOTE_MARK && at_s.is_none() {
+            bail!("aucune réunion en cours pour cette note");
+        }
+        let n = self.db.insert_note(&crate::db::NewNote { meeting_id, text, source, kind, at_s, private: live && aside, ts: None })?;
+        self.emit(CoreEvent::Notes { meeting_id: meeting_id.into() });
+        Ok(n)
     }
 }
 

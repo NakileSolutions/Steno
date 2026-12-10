@@ -45,12 +45,20 @@ export type Segment = {
 
 export type Speaker = { label: string; display_name: string | null };
 
+/** A line of the notepad (#944). `text` is Markdown as typed: a `#` heading or a `-` list item keeps the outline. */
 export type Note = {
   id: number;
   meeting_id: string;
+  /** When it was started (RFC 3339). */
   ts: string;
   text: string;
-  source: 'user' | 'voice';
+  source: 'user' | 'voice' | 'shared';
+  /** Seconds on the transcript's timeline when started while listening; null after the meeting. */
+  at_s: number | null;
+  /** `mark`: "mark this moment" (`text`: an optional label). */
+  kind: 'text' | 'mark';
+  /** Started during an aside: shown to the user only. */
+  private: boolean;
 };
 
 export type RequestStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled' | 'refused';
@@ -321,7 +329,7 @@ export type SearchHit = {
   meeting_id: string;
   title: string | null;
   started_at: string;
-  kind: 'segment' | 'report';
+  kind: 'segment' | 'report' | 'note';
   snippet: string;
   ts: string | null;
   /** The sentence a `segment` hit comes from (the transcript opens at it); null for a report. */
@@ -515,7 +523,7 @@ export type Settings = {
     call_apps: CallApp[];
     silence_ms: number;
     vocabulary: string[];
-    shortcuts: { toggle: string; aside: string; quick_note: string };
+    shortcuts: { toggle: string; aside: string; quick_note: string; mark: string };
     /** Retranscription de fin de réunion, langue imposée (`fr`…) ; `off` = transcription du direct. `auto` (default): the interface language. */
     final_transcription?: string;
     /** macOS: island at the top centre of the screen while listening (the core fills it in: on by default). */
@@ -890,6 +898,7 @@ export type EventMap = {
   'steno://live': LiveState;
   'steno://segment': Segment;
   'steno://segment_deleted': { meeting_id: string; id: number };
+  'steno://notes': { meeting_id: string };
   'steno://request': Request;
   'steno://report': { meeting_id: string; version: number };
   'steno://meetings': null;

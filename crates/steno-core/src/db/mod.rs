@@ -33,6 +33,7 @@ pub use rows::utc_in;
 pub(crate) use rows::utc_rfc3339;
 pub(crate) use runtime::process_gone;
 pub use search::has_search_terms;
+pub(crate) use segments::NewNote;
 pub use segments::NewSegment;
 pub(crate) use shares::{ImportedMeeting, ImportedProject, ProjectInto};
 
@@ -64,6 +65,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/019_meeting_merges.sql"),
     include_str!("migrations/020_action_sources.sql"),
     include_str!("migrations/021_meeting_indexes.sql"),
+    include_str!("migrations/022_meeting_notepad.sql"),
 ];
 
 fn migrations() -> Migrations<'static> {

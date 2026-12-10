@@ -108,6 +108,11 @@ pub enum CoreEvent {
     LocalModel(crate::local_model::Download),
     /// Recording import: progress, then its end (`crate::recording_import`).
     RecordingImport(crate::recording_import::RecordingImport),
+    /// A note of the meeting was added or deleted elsewhere than in the notepad showing it (voice,
+    /// "mark this moment" shortcut, island, another window): the notepad reads them again.
+    Notes {
+        meeting_id: String,
+    },
 }
 
 impl CoreEvent {
@@ -130,6 +135,7 @@ impl CoreEvent {
             CoreEvent::SettingsChanged(s) => ("steno://settings", serde_json::to_value(s).ok()?),
             CoreEvent::LocalModel(d) => ("steno://local-model", serde_json::to_value(d).ok()?),
             CoreEvent::RecordingImport(r) => ("steno://recording-import", serde_json::to_value(r).ok()?),
+            CoreEvent::Notes { meeting_id } => ("steno://notes", serde_json::json!({ "meeting_id": meeting_id })),
             CoreEvent::Notify { .. } | CoreEvent::CommandDetected { .. } => return None,
         })
     }

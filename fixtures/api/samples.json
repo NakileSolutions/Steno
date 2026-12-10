@@ -671,6 +671,11 @@
       "route": "/meetings"
     }
   ],
+  "EventMap['steno://notes']": [
+    {
+      "meeting_id": "m1"
+    }
+  ],
   "EventMap['steno://opened-files']": [
     null
   ],
@@ -798,6 +803,7 @@
         "island": true,
         "shortcuts": {
           "aside": "Ctrl+Alt+Space",
+          "mark": "Ctrl+Alt+M",
           "quick_note": "Ctrl+Alt+N",
           "toggle": "Ctrl+Alt+S"
         },
@@ -1349,10 +1355,13 @@
       },
       "notes": [
         {
+          "at_s": 754.5,
           "id": 1,
+          "kind": "mark",
           "meeting_id": "m1",
+          "private": true,
           "source": "user",
-          "text": "À revoir",
+          "text": "## Budget",
           "ts": "2026-03-02T09:00:00+01:00"
         }
       ],
@@ -1545,10 +1554,23 @@
   ],
   "Note": [
     {
+      "at_s": 754.5,
       "id": 1,
+      "kind": "mark",
       "meeting_id": "m1",
+      "private": true,
       "source": "user",
-      "text": "À revoir",
+      "text": "## Budget",
+      "ts": "2026-03-02T09:00:00+01:00"
+    },
+    {
+      "at_s": null,
+      "id": 1,
+      "kind": "text",
+      "meeting_id": "m1",
+      "private": false,
+      "source": "user",
+      "text": "## Budget",
       "ts": "2026-03-02T09:00:00+01:00"
     }
   ],
@@ -2501,6 +2523,7 @@
         "island": true,
         "shortcuts": {
           "aside": "Ctrl+Alt+Space",
+          "mark": "Ctrl+Alt+M",
           "quick_note": "Ctrl+Alt+N",
           "toggle": "Ctrl+Alt+S"
         },
@@ -2670,6 +2693,7 @@
         "island": true,
         "shortcuts": {
           "aside": "Ctrl+Alt+Space",
+          "mark": "Ctrl+Alt+M",
           "quick_note": "Ctrl+Alt+N",
           "toggle": "Ctrl+Alt+S"
         },

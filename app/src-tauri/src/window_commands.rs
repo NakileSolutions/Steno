@@ -43,9 +43,10 @@ pub(crate) const TRAY: &[&str] = &[
 ];
 
 /// Island at the top centre of the screen while listening (`#/island`, `Island.svelte`, macOS):
-/// the live state and public transcript, Stop, a question about the live meeting, and opening the
-/// live transcript in the main window.
+/// the live state and public transcript, Stop, a question about the live meeting, a note or a
+/// marked moment for the live meeting (#944), and opening the live transcript in the main window.
 pub(crate) const ISLAND: &[&str] = &[
+    "add_note",
     "agent_capabilities",
     "ask",
     "get_permissions",
@@ -53,6 +54,7 @@ pub(crate) const ISLAND: &[&str] = &[
     "get_transcript",
     "live_state",
     "log_ui_error",
+    "mark_moment",
     "open_main",
     "stop_meeting",
 ];

@@ -161,7 +161,7 @@ pub(crate) fn create_request_in(
                 };
                 finish(&mut r, "done", summary, text.clone());
             } else {
-                inner.db.add_note(&m.id, &text, if origin == "voice" { "voice" } else { "user" })?;
+                inner.add_live_note(&m.id, &text, if origin == "voice" { "voice" } else { "user" }, NOTE_TEXT)?;
                 if is_action {
                     inner.db.add_action(&m.id, None, &text, None)?;
                 }

@@ -9,7 +9,7 @@
   import type { AudioDevice } from '../lib/types';
   import { noteVoice, prefs, searchVoice, stopHint } from '../lib/prefs.svelte';
   import { href } from '../lib/router.svelte';
-  import type { Request, Segment, Speaker } from '../lib/types';
+  import type { Note, Request, Segment, Speaker } from '../lib/types';
   import { clockDuration, requestAnnouncement, timeS } from '../lib/format';
   import { insertChrono } from '../lib/group';
   import { promptDialog, refocusList, scrollBehavior, toastError } from '../lib/ui.svelte';
@@ -21,6 +21,7 @@
   import LiveAnnouncer from '../lib/components/LiveAnnouncer.svelte';
   import RequestCard from '../lib/components/RequestCard.svelte';
   import ContextDialog from '../lib/components/ContextDialog.svelte';
+  import LiveNotepad from '../lib/components/LiveNotepad.svelte';
   import { t, tn } from '../lib/i18n.svelte';
   import { SegmentDeletes } from '../lib/segmentDeletes.svelte';
   import { loadProjects, pickable, projectName, projects, suggestedProject } from '../lib/projects.svelte';
@@ -60,6 +61,8 @@
   let segments = $state.raw<Segment[]>([]);
   let speakers = $state<Speaker[]>([]);
   let requests = $state<Request[]>([]);
+  /** The meeting's notes, read with its transcript: the notepad starts from them. */
+  let notes = $state.raw<Note[]>([]);
   /** Read out by screen readers when a request is answered or fails (#289). */
   let announcement = $state('');
   let loadedFor = $state<string | null>(null);
@@ -158,6 +161,7 @@
       for (const r of run.reqs) if (!d.requests.some((x) => x.id === r.id)) d.requests.push(r);
       segments = run.deleted.size ? segs.filter((x) => !run.deleted.has(x.id)) : segs;
       speakers = d.speakers;
+      notes = d.notes ?? [];
       // Answers that came while the event stream was down are announced too.
       if (resync) announce(d.requests.map((r) => requestAnnouncement(requests.find((x) => x.id === r.id), r)));
       else announcement = '';
@@ -541,6 +545,7 @@
       </section>
 
       <aside class="side" aria-label={t('Demandes à Sténo')}>
+        {#if s.state !== 'processing'}<LiveNotepad meetingId={meeting.id} loaded={notes} aside={s.aside} />{/if}
         <form class="ask" onsubmit={ask}>
           <label class="label" for="live-ask">{t('Demander à Sténo')}</label>
           <AgentGate block align="start">

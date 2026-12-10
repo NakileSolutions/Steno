@@ -70,6 +70,12 @@ offers a message to paste into the call chat. Details in [Privacy](#privacy) and
   read-only.
 - **Summary**: decisions, actions (who / what / when), open questions, technical points, your
   notes. Asides never appear in it.
+- **Notepad during the meeting**: type notes on the Live screen while Sténo listens (or in the
+  island on macOS). Each line is placed on the transcript's timeline and saved as you type;
+  "Mark this moment" (⌘⇧M on the Live screen, ⌃⌥M anywhere) adds a line without typing. The
+  summary follows your headings and lists, gives your notes more weight and quotes the passage
+  each one relates to under "My notes". Notes typed during an aside stay out of it. They are
+  in the Markdown and PDF exports, `.steno` files (with the transcript) and search.
 - **Local AI for the summaries** (optional, **experimental**: summary quality is not measured
   yet, and the default model may change): a model that runs on your computer writes the
   summaries, offline and without a subscription. Settings → AI agent → Local AI lists
@@ -391,7 +397,7 @@ Linux specifics:
   "Browser" entry. Sténo captures the audio of the call app only, not other apps.
 - **Global shortcuts**: they work under X11. Under Wayland (Ubuntu's default session), create
   them in Settings › Keyboard › Custom Shortcuts with the commands Sténo shows
-  (`steno-app --toggle`, `--aside`, `--note`). The tray icon menu and the desktop entry also
+  (`steno-app --toggle`, `--aside`, `--note`, `--mark`). The tray icon menu and the desktop entry also
   offer these actions.
 - **Status bar**: under GNOME, Sténo's icon needs the "AppIndicator" extension (installed by
   default on Ubuntu). The icon, white on a dark outline, reads on dark and light panels (KDE
@@ -482,7 +488,7 @@ in the log (`RUST_LOG=debug`) and every other environment variable Sténo reads:
 | Menu bar (status bar on Linux) | Start / stop listening, in-person meeting, pause, mute mic, latest answers, open Sténo |
 | Window | Meetings (summary, transcript, requests, notes, context), Projects, Live, Search, Decisions & actions, Settings · zoom ⌘+ / ⌘− / ⌘0 (Linux: Ctrl) |
 | Voice | "*Hey Sténo, search / check / take a note / summarize / cancel…*", "*Hey Sténo, stop listening*" (French or English; wake word and verbs are configurable) |
-| Shortcuts | ⌃⌥S start/stop · ⌃⌥Space aside (hold) · ⌃⌥N quick note (Linux: Ctrl+Alt+…, or `steno-app --toggle / --aside / --note` bound in the desktop settings). A shortcut that cannot be registered (taken by another app, misspelled) is reported once by a notification and no longer shown in the menu |
+| Shortcuts | ⌃⌥S start/stop · ⌃⌥Space aside (hold) · ⌃⌥N quick note · ⌃⌥M mark this moment in the notes (Linux: Ctrl+Alt+…, or `steno-app --toggle / --aside / --note / --mark` bound in the desktop settings). A shortcut that cannot be registered (taken by another app, misspelled) is reported once by a notification and no longer shown in the menu |
 | CLI | `steno ask "what did we decide about the export?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--password-file <file>] [--out <dir>]` · `steno export-project <id> [--transcript] [--password-file <file>] [--out <dir>]` · `steno import <file>.steno [--project <id>] [--confidential] [--update] [--password-file <file>]` · `steno import <file>.steno --merge-into <meeting id>` · `steno export-selection --meetings <id>… | --projects <id>… --out <dir> [--transcript] [--password-file <file>]` · `steno import <file>.zip [--project <id>] [--confidential] [--update] [--password-file <file>]` · `steno import <recording> [--title <title>] [--date <date>] [--project <id or name>] [--confidential] [--context <text>]` · `steno meetings delete <id>… [--yes]` · `steno doctor` · `steno mcp` · `steno skill install` · every command: [`docs/cli.md`](docs/cli.md) |
 
 `steno ask` exits with 0 only when it printed an answer: 1 when there is none (agent failure,

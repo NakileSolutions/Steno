@@ -34,6 +34,7 @@ pub const COMMANDS: &[&str] = &[
     "add_note",
     "update_note",
     "delete_note",
+    "mark_moment",
     "regenerate_report",
     "correlate",
     "export_meeting",
@@ -357,8 +358,9 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         }
         "rename_speaker" => ok(db.rename_speaker(&a.s("meetingId")?, &a.s("label")?, &a.s("displayName")?).map_err(e)?),
         "add_note" => ok(core.add_note(&a.s("meetingId")?, &a.s("text")?).map_err(e)?),
-        "update_note" => ok(db.update_note(a.get("id")?, &a.s("text")?).map_err(e)?),
-        "delete_note" => ok(db.delete_note(a.get("id")?).map_err(e)?),
+        "update_note" => ok(core.update_note(a.get("id")?, &a.s("text")?).map_err(e)?),
+        "delete_note" => ok(core.delete_note(a.get("id")?).map_err(e)?),
+        "mark_moment" => ok(core.mark_moment(a.opt::<String>("meetingId")?.as_deref()).map_err(e)?),
         "regenerate_report" => ok(core.regenerate_report(&a.s("id")?).map_err(e)?),
         "get_meeting_context" => ok(core.meeting_context(&a.s("id")?).map_err(e)?),
         "set_meeting_context" => {

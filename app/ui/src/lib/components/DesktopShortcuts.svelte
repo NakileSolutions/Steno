@@ -24,6 +24,7 @@
     { flag: '--toggle', label: tk('Démarrer / arrêter l’écoute'), key: 'toggle' },
     { flag: '--aside', label: tk('Aparté (activer / désactiver)'), key: 'aside' },
     { flag: '--note', label: tk('Note rapide'), key: 'quick_note' },
+    { flag: '--mark', label: tk('Marquer ce moment'), key: 'mark' },
     { flag: '--show', label: tk('Afficher Sténo'), key: null },
   ] as const;
 

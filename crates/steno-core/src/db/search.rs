@@ -41,7 +41,7 @@ pub(super) fn fts_query_any(input: &str) -> Option<String> {
 impl Db {
     // ---------------------------------------------------------------- recherche
 
-    /// Full-text search in transcripts (asides excluded) and summaries, for the user
+    /// Full-text search in transcripts and notes (asides excluded) and summaries, for the user
     /// themselves (confidential meetings included).
     pub fn search(&self, query: &str, limit: i64) -> Result<Vec<SearchHit>> {
         self.search_in(query, limit, None)
@@ -95,6 +95,28 @@ impl Db {
                     snippet: r.get(3)?,
                     ts: r.get(4)?,
                     segment_id: Some(r.get(5)?),
+                })
+            })?;
+            for h in rows {
+                out.push(h?);
+            }
+            // The user's notes, those typed during an aside left out.
+            let mut st = c.prepare(
+                "SELECT n.meeting_id, m.title, m.started_at, snippet(notes_fts, 0, '', '', '…', 16), n.ts \
+                 FROM notes_fts JOIN notes n ON n.id = notes_fts.rowid JOIN meetings m ON m.id = n.meeting_id \
+                 WHERE notes_fts MATCH ?1 AND n.private = 0 AND (?3 OR m.confidential = 0) \
+                   AND (?4 IS NULL OR m.project_id = ?4) \
+                 ORDER BY bm25(notes_fts) LIMIT ?2",
+            )?;
+            let rows = st.query_map(params![q, limit, include_confidential, project_id], |r| {
+                Ok(SearchHit {
+                    meeting_id: r.get(0)?,
+                    title: r.get(1)?,
+                    started_at: r.get(2)?,
+                    kind: "note".into(),
+                    snippet: r.get(3)?,
+                    ts: r.get(4)?,
+                    segment_id: None,
                 })
             })?;
             for h in rows {

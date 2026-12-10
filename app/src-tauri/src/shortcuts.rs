@@ -1,9 +1,10 @@
-//! Raccourcis globaux (réglables) : démarrer/arrêter, aparté (maintenir), note rapide.
+//! Raccourcis globaux (réglables) : démarrer/arrêter, aparté (maintenir), note rapide, marquer ce
+//! moment.
 //!
 //! Sous Wayland, les raccourcis globaux d'une app ne fonctionnent pas (le greffon passe par
 //! X11). Les mêmes actions existent donc en ligne de commande, transmises à l'instance déjà
 //! lancée (`tauri-plugin-single-instance`) : `steno-app --toggle`, `--aside` (bascule l'aparté),
-//! `--note`, `--show`. L'utilisateur les lie à un raccourci personnalisé du bureau (GNOME :
+//! `--note`, `--mark`, `--show`. L'utilisateur les lie à un raccourci personnalisé du bureau (GNOME :
 //! Paramètres › Clavier › Raccourcis personnalisés). L'état des raccourcis globaux et la
 //! commande à lier sont notés dans `runtime.app_shortcuts` (lus par `doctor` et l'interface).
 
@@ -25,6 +26,8 @@ pub(crate) enum CliAction {
     Aside,
     /// Panneau de note / demande rapide.
     Note,
+    /// "Mark this moment" in the meeting being listened to.
+    Mark,
     /// Afficher la fenêtre principale.
     Show,
 }
@@ -35,6 +38,7 @@ pub(crate) fn cli_action(args: &[String]) -> Option<CliAction> {
         "--toggle" => Some(CliAction::Toggle),
         "--aside" => Some(CliAction::Aside),
         "--note" | "--quick-note" => Some(CliAction::Note),
+        "--mark" => Some(CliAction::Mark),
         "--show" => Some(CliAction::Show),
         _ => None,
     })
@@ -54,6 +58,24 @@ pub(crate) fn toggle_listening(app: &AppHandle, core: &Core) {
     });
 }
 
+/// "Mark this moment" in the meeting being listened to, from a shortcut: a short notification says
+/// it was marked (it holds no text of the meeting), or that nothing is being listened to.
+pub(crate) fn mark_moment(app: &AppHandle, core: &Core) {
+    let lang = core.settings().lang().to_string();
+    match core.mark_moment(None) {
+        Ok(n) => {
+            let at = n.at_clock().map(|c| format!(" ({c})")).unwrap_or_default();
+            let body = tr(&lang, "Ajouté aux notes de la réunion.", "Added to the meeting's notes.");
+            crate::notify::show(app, &format!("⏱ {}{at}", tr(&lang, "Moment marqué", "Moment marked")), &body, Some("/live"));
+        }
+        Err(err) => {
+            tracing::info!("mark this moment: {err:#}");
+            let body = tr(&lang, "Aucune réunion n’est écoutée.", "No meeting is being listened to.");
+            crate::notify::show(app, &tr(&lang, "Rien à marquer", "Nothing to mark"), &body, None);
+        }
+    }
+}
+
 /// Exécute une action demandée en ligne de commande.
 pub(crate) fn run_action(app: &AppHandle, core: &Core, action: CliAction) {
     tracing::info!("action en ligne de commande : {action:?}");
@@ -61,6 +83,7 @@ pub(crate) fn run_action(app: &AppHandle, core: &Core, action: CliAction) {
         CliAction::Toggle => toggle_listening(app, core),
         CliAction::Aside => core.toggle_aside(),
         CliAction::Note => crate::tray::show_panel(app),
+        CliAction::Mark => mark_moment(app, core),
         CliAction::Show => crate::tray::show_main(app, None),
     }
 }
@@ -100,12 +123,13 @@ fn normalize(s: &str) -> String {
         .join("+")
 }
 
-/// One of the three global shortcuts (Settings › Audio & transcription).
+/// One of the global shortcuts (Settings › Audio & transcription).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Which {
     Aside,
     Toggle,
     QuickNote,
+    Mark,
 }
 
 impl Which {
@@ -115,6 +139,7 @@ impl Which {
             Which::Toggle => tr(lang, "Démarrer / arrêter l’écoute", "Start / stop listening"),
             Which::Aside => tr(lang, "Aparté (maintenir)", "Aside (hold)"),
             Which::QuickNote => tr(lang, "Note rapide", "Quick note"),
+            Which::Mark => tr(lang, "Marquer ce moment", "Mark this moment"),
         }
     }
 }
@@ -143,7 +168,9 @@ pub(crate) fn toggle_registered() -> bool {
 /// Tries every non-empty shortcut with `try_one` and returns those it refused.
 fn try_all(sc: &Shortcuts, mut try_one: impl FnMut(Which, &str) -> Result<(), String>) -> Vec<Refused> {
     let mut out = Vec::new();
-    for (which, text) in [(Which::Aside, &sc.aside), (Which::Toggle, &sc.toggle), (Which::QuickNote, &sc.quick_note)] {
+    for (which, text) in
+        [(Which::Aside, &sc.aside), (Which::Toggle, &sc.toggle), (Which::QuickNote, &sc.quick_note), (Which::Mark, &sc.mark)]
+    {
         if text.trim().is_empty() {
             continue;
         }
@@ -244,13 +271,18 @@ fn register(app: &AppHandle, core: &Core, sc: &Shortcuts) {
                     crate::tray::show_panel(app);
                 }
             }),
+            Which::Mark => gs.on_shortcut(accel.as_str(), move |app, _s, ev| {
+                if ev.state() == ShortcutState::Pressed {
+                    mark_moment(app, &c);
+                }
+            }),
         };
         r.map_err(|e| e.to_string())
     });
     let wayland = steno_core::permissions::session_type().as_deref() == Some("wayland");
     if wayland {
         tracing::info!(
-            "session Wayland : raccourcis globaux indisponibles ; lier « {} --toggle | --aside | --note » à des raccourcis du bureau",
+            "session Wayland : raccourcis globaux indisponibles ; lier « {} --toggle | --aside | --note | --mark » à des raccourcis du bureau",
             app_command()
         );
     }
@@ -308,7 +340,7 @@ mod tests {
     }
 
     fn settings(toggle: &str, aside: &str, quick_note: &str) -> Shortcuts {
-        Shortcuts { toggle: toggle.into(), aside: aside.into(), quick_note: quick_note.into() }
+        Shortcuts { toggle: toggle.into(), aside: aside.into(), quick_note: quick_note.into(), mark: String::new() }
     }
 
     #[test]
@@ -367,6 +399,7 @@ mod tests {
         assert_eq!(a(&["steno-app", "--toggle"]), Some(CliAction::Toggle));
         assert_eq!(a(&["steno-app", "--autostart", "--aside"]), Some(CliAction::Aside));
         assert_eq!(a(&["steno-app", "--note"]), Some(CliAction::Note));
+        assert_eq!(a(&["steno-app", "--mark"]), Some(CliAction::Mark));
         assert_eq!(a(&["steno-app", "--show"]), Some(CliAction::Show));
         assert_eq!(a(&["--toggle"]), None, "le nom du programme n'est pas une action");
         assert_eq!(a(&["steno-app", "--autostart"]), None);

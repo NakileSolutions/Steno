@@ -5,6 +5,8 @@ mod bulk;
 mod capabilities;
 mod meetings;
 #[cfg(test)]
+mod notepad_tests;
+#[cfg(test)]
 mod privacy_tests;
 mod projects;
 mod requests;

@@ -141,12 +141,25 @@ fn action(full: bool) -> Action {
     }
 }
 
+fn note(full: bool) -> Note {
+    Note {
+        id: 1,
+        meeting_id: "m1".into(),
+        ts: AT.into(),
+        text: "## Budget".into(),
+        source: "user".into(),
+        at_s: full.then_some(754.5),
+        kind: if full { NOTE_MARK.into() } else { NOTE_TEXT.into() },
+        private: full,
+    }
+}
+
 fn detail(full: bool) -> MeetingDetail {
     let list = |n: usize| if full { n } else { 0 };
     MeetingDetail {
         meeting: meeting(full),
         speakers: vec![Speaker { label: "Eux-2".into(), display_name: full.then(|| "Sacha".into()) }; list(1)],
-        notes: vec![Note { id: 1, meeting_id: "m1".into(), ts: AT.into(), text: "À revoir".into(), source: "user".into() }; list(1)],
+        notes: vec![note(true); list(1)],
         requests: vec![request(full); list(1)],
         report: full.then(|| Report {
             meeting_id: "m1".into(),
@@ -742,7 +755,7 @@ fn nested_samples() -> Value {
         "Intent": variants!(Intent: Search, Check, Note, Recap, Cancel, Stop, History),
         "Tier": variants!(Tier: Quick, Search, Summary),
         "Speaker": pair(detail.speakers[0].clone(), bare_speaker),
-        "Note": detail.notes,
+        "Note": pair(note(true), note(false)),
         "Report": pair(detail.report.clone().unwrap(), bare_report),
         "ReportVersion": detail.report_versions,
         "ReportRef": pair(detail.refs[0].clone(), bare_ref),
@@ -782,6 +795,7 @@ fn event_samples() -> serde_json::Map<String, Value> {
         CoreEvent::SettingsChanged(Box::new(settings(true))),
         CoreEvent::LocalModel(download(true)),
         CoreEvent::RecordingImport(recording_import(true)),
+        CoreEvent::Notes { meeting_id: "m1".into() },
     ];
     let mut events: Vec<(&str, Value)> = core.iter().map(|e| e.to_wire().unwrap()).map(|(name, p)| (name, json!([p]))).collect();
     let island = |notch| IslandState { expanded: true, notch };

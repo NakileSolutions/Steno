@@ -10,8 +10,8 @@ use crate::model::{ActionCheck, Meeting, Project, ReportRef};
 use crate::share::{
     self, ExistingMeeting, ExistingProject, ImportOptions, ImportOutcome, ImportStatus, LeftOutMeeting, LeftOutReason, Manifest,
     MergeOutcome, OpenedFile, ProjectFileExport, ProjectFilePreview, ProjectImportOptions, ProjectImportOutcome, ProjectTarget,
-    SharePreview, SharedAction, SharedCheck, SharedDecision, SharedMeeting, SharedMeetingPreview, SharedParticipant, SharedProject,
-    SharedProjectPreview, SharedRef, SharedSegment, SharedSummary,
+    SharePreview, SharedAction, SharedCheck, SharedDecision, SharedMeeting, SharedMeetingPreview, SharedNote, SharedParticipant,
+    SharedProject, SharedProjectPreview, SharedRef, SharedSegment, SharedSummary,
 };
 use anyhow::{Context, Result, bail};
 use std::path::Path;
@@ -184,6 +184,15 @@ impl Core {
         } else {
             vec![]
         };
+        // The notes go with the transcript they point into; those of asides never.
+        let notes = if transcript {
+            db.public_notes(id)?
+                .into_iter()
+                .map(|n| SharedNote { ts: n.ts, at_s: n.at_s.and_then(|t| offset(Some(t))), kind: n.kind, text: n.text })
+                .collect()
+        } else {
+            vec![]
+        };
         // Same for an end of meeting recorded before its start (clock changed meanwhile).
         let instant = |t: &str| steno_protocol::parse_rfc3339(t).map(|t| t.timestamp());
         let ended_at = m.ended_at.clone().filter(|end| instant(end) >= instant(&m.started_at));
@@ -223,6 +232,7 @@ impl Core {
             speakers: vec![],
             participants: db.participants(id)?.into_iter().map(|p| SharedParticipant { name: p.name }).collect(),
             segments,
+            notes,
         })
     }
 

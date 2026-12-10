@@ -6,7 +6,7 @@ import { capabilities } from '../capabilities.svelte';
 import Island from '../../routes/Island.svelte';
 
 const bus = vi.hoisted(() => ({ handlers: new Map<string, (payload: unknown) => void>() }));
-const mocks = vi.hoisted(() => ({ getTranscript: vi.fn(), stopMeeting: vi.fn(), ask: vi.fn(), openMain: vi.fn() }));
+const mocks = vi.hoisted(() => ({ getTranscript: vi.fn(), stopMeeting: vi.fn(), ask: vi.fn(), openMain: vi.fn(), addNote: vi.fn(), markMoment: vi.fn() }));
 vi.mock('../api', () => ({
   isTauri: true,
   openMain: (...args: unknown[]) => mocks.openMain(...args),
@@ -14,6 +14,8 @@ vi.mock('../api', () => ({
     getTranscript: (...args: unknown[]) => mocks.getTranscript(...args),
     stopMeeting: () => mocks.stopMeeting(),
     ask: (...args: unknown[]) => mocks.ask(...args),
+    addNote: (...args: unknown[]) => mocks.addNote(...args),
+    markMoment: (...args: unknown[]) => mocks.markMoment(...args),
   },
   onEvent: (name: string, handler: (payload: unknown) => void) => {
     bus.handlers.set(name, handler);
@@ -187,5 +189,25 @@ describe('island', () => {
     flushSync();
     expect(target.querySelector('form.ask')).toBeNull();
     expect(target.querySelector('button.stop')).not.toBeNull();
+  });
+
+  it('adds a line to the meeting notes and marks the moment, even for a confidential meeting (#944)', async () => {
+    mocks.addNote.mockReset().mockResolvedValue({ id: 1 });
+    mocks.markMoment.mockReset().mockResolvedValue({ id: 2, private: true });
+    await render({ meeting: { ...meeting, confidential: true } });
+    await emit('steno://island', { expanded: true });
+    const input = target.querySelector<HTMLInputElement>('form.quick input')!;
+    input.value = 'Synthetic note';
+    input.dispatchEvent(new Event('input'));
+    target.querySelector<HTMLFormElement>('form.quick')!.requestSubmit();
+    await tick();
+    expect(mocks.addNote).toHaveBeenCalledWith(meeting.id, 'Synthetic note');
+    await tick();
+    expect(target.textContent).toContain('Ajouté aux notes de la réunion.');
+    target.querySelector<HTMLButtonElement>('button.mark')!.click();
+    await tick();
+    await tick();
+    expect(mocks.markMoment).toHaveBeenCalledTimes(1);
+    expect(target.textContent).toContain('Moment marqué dans les notes. (aparté : hors du compte rendu)');
   });
 });

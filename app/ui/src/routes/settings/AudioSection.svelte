@@ -14,6 +14,7 @@
     { id: 'toggle', label: tk('Démarrer / arrêter l’écoute') },
     { id: 'aside', label: tk('Aparté (maintenir)') },
     { id: 'quick_note', label: tk('Note rapide') },
+    { id: 'mark', label: tk('Marquer ce moment') },
   ] as const;
   const FINAL_LANGUAGES = [['auto', tk('Automatique (langue de l’interface)')], ['off', tk('Désactivée (garder le direct)')], ...transcriptionLanguages(isLinux)] as const;
 </script>

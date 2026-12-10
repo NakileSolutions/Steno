@@ -373,6 +373,40 @@ test.describe('écoute', () => {
     await expect(main(page).getByRole('button', { name: 'Générer le compte rendu', exact: true })).toBeVisible();
   });
 
+  // Notepad (#944): keyboard only, saved while typing, a marked moment, found on the meeting's Notes tab.
+  test('notepad during the meeting, by keyboard only', async ({ page }) => {
+    await open(page, '/live');
+    await nav(page).getByRole('button', { name: 'Démarrer l’écoute' }).click();
+    const live = main(page);
+    const pad = live.getByRole('region', { name: 'Notes de la réunion' });
+    await expect(pad).toBeVisible();
+    const line = pad.getByRole('textbox', { name: 'Nouvelle note' });
+    await line.click();
+    await page.keyboard.type('# Budget');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('- revoir le devis avec Malo');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Shift+M');
+    await expect(pad.locator('li.mark')).toHaveCount(1);
+    await expect(pad.locator('textarea[data-line]')).toHaveCount(3);
+    await expect(pad.locator('li.heading textarea')).toHaveValue('# Budget');
+    // The marked moment gets a label (↑/↓ between lines is covered by live-notepad.test.ts).
+    await pad.locator('li.mark textarea').focus();
+    await page.keyboard.type('Chiffre à vérifier');
+    await expect(pad.locator('li.mark textarea')).toHaveValue('Chiffre à vérifier');
+    await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
+    await expect(stopWindow(page)).toBeVisible();
+    await stopWindow(page).getByRole('button', { name: 'Plus tard' }).click();
+    await page.getByRole('tab', { name: /Notes/ }).click();
+    const notes = main(page).locator('textarea.note');
+    await expect(notes).toHaveCount(3);
+    // Listed in the order the core created them: a mark can overtake a line still being created.
+    await expect
+      .poll(() => notes.evaluateAll((els) => (els as HTMLTextAreaElement[]).map((e) => e.value).sort()))
+      .toEqual(['# Budget', '- revoir le devis avec Malo', 'Chiffre à vérifier']);
+    await expect(main(page).getByRole('textbox', { name: /^Moment marqué à/ })).toHaveValue('Chiffre à vérifier');
+  });
+
   test('live feed: screen readers are told when the answer to a question arrives (#289)', async ({ page }) => {
     await open(page, '/live');
     await nav(page).getByRole('button', { name: 'Démarrer l’écoute' }).click();

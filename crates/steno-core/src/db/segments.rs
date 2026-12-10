@@ -27,6 +27,20 @@ pub struct NewSegment {
     pub is_echo: bool,
 }
 
+/// A line of the notepad to insert ([`Db::insert_note`]).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NewNote<'a> {
+    pub meeting_id: &'a str,
+    pub text: &'a str,
+    pub source: &'a str,
+    /// [`NOTE_TEXT`] or [`NOTE_MARK`].
+    pub kind: &'a str,
+    pub at_s: Option<f64>,
+    pub private: bool,
+    /// When it was started; now when `None`.
+    pub ts: Option<&'a str>,
+}
+
 impl Db {
     // ---------------------------------------------------------------- segments
 
@@ -186,16 +200,34 @@ impl Db {
     // ---------------------------------------------------------------- notes
 
     /// Fails with « réunion introuvable » for an unknown meeting.
+    #[cfg(test)]
     pub(crate) fn add_note(&self, meeting_id: &str, text: &str, source: &str) -> Result<Note> {
-        let ts = now_iso();
+        self.insert_note(&NewNote { meeting_id, text, source, kind: NOTE_TEXT, at_s: None, private: false, ts: None })
+    }
+
+    /// Adds a line of the notepad. Fails with « réunion introuvable » for an unknown meeting.
+    pub(crate) fn insert_note(&self, n: &NewNote<'_>) -> Result<Note> {
+        let ts = n.ts.map(str::to_string).unwrap_or_else(now_iso);
         let id = self.try_tx(|t| {
-            if !meeting_exists(t, meeting_id)? {
+            if !meeting_exists(t, n.meeting_id)? {
                 anyhow::bail!("réunion introuvable");
             }
-            t.execute("INSERT INTO notes (meeting_id, ts, text, source) VALUES (?1,?2,?3,?4)", params![meeting_id, ts, text, source])?;
+            t.execute(
+                "INSERT INTO notes (meeting_id, ts, text, source, at_s, kind, private) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                params![n.meeting_id, ts, n.text, n.source, n.at_s, n.kind, n.private],
+            )?;
             Ok(t.last_insert_rowid())
         })?;
-        Ok(Note { id, meeting_id: meeting_id.into(), ts, text: text.into(), source: source.into() })
+        Ok(Note {
+            id,
+            meeting_id: n.meeting_id.into(),
+            ts,
+            text: n.text.into(),
+            source: n.source.into(),
+            at_s: n.at_s,
+            kind: n.kind.into(),
+            private: n.private,
+        })
     }
 
     pub fn update_note(&self, id: i64, text: &str) -> Result<()> {
@@ -203,14 +235,22 @@ impl Db {
         Ok(())
     }
 
+    /// The meeting of a note, `None` for an unknown note.
+    pub(crate) fn note_meeting(&self, id: i64) -> Result<Option<String>> {
+        self.with(|c| c.query_row("SELECT meeting_id FROM notes WHERE id=?1", [id], |r| r.get(0)).optional())
+    }
+
     pub fn delete_note(&self, id: i64) -> Result<()> {
         self.with(|c| c.execute("DELETE FROM notes WHERE id=?1", [id]))?;
         Ok(())
     }
 
+    /// Every note of a meeting, those of asides included (the user's own view), in the order they
+    /// were started.
     pub fn notes(&self, meeting_id: &str) -> Result<Vec<Note>> {
         self.with(|c| {
-            let mut st = c.prepare("SELECT id, meeting_id, ts, text, source FROM notes WHERE meeting_id=?1 ORDER BY ts, id")?;
+            let mut st =
+                c.prepare("SELECT id, meeting_id, ts, text, source, at_s, kind, private FROM notes WHERE meeting_id=?1 ORDER BY ts, id")?;
             let rows = st.query_map([meeting_id], |r| {
                 Ok(Note {
                     id: r.get(0)?,
@@ -218,9 +258,54 @@ impl Db {
                     ts: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
                     text: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
                     source: r.get::<_, Option<String>>(4)?.unwrap_or_else(|| "user".into()),
+                    at_s: r.get(5)?,
+                    kind: r.get(6)?,
+                    private: r.get(7)?,
                 })
             })?;
             rows.collect()
         })
+    }
+
+    /// The notes that may leave the user's own view (summary, exports, shared files, MCP): without
+    /// those typed during an aside, nor empty lines.
+    pub fn public_notes(&self, meeting_id: &str) -> Result<Vec<Note>> {
+        Ok(self.notes(meeting_id)?.into_iter().filter(|n| !n.private && (n.is_mark() || !n.text.trim().is_empty())).collect())
+    }
+
+    /// Where `now` falls on the transcript's timeline of a meeting being listened to (the base of
+    /// `Segment::t0`): from the last sentence saved (its start, plus the time elapsed since it was
+    /// said), else from the start of the meeting. Never negative.
+    pub(crate) fn timeline_at(&self, meeting_id: &str, now: jiff::Timestamp) -> Result<Option<f64>> {
+        let last: Option<(String, Option<f64>, Option<f64>)> = self.with(|c| {
+            c.query_row(
+                "SELECT ts, t0, t1 FROM segments WHERE meeting_id=?1 AND t0 IS NOT NULL ORDER BY t0 DESC, id DESC LIMIT 1",
+                [meeting_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+        })?;
+        let secs = |from: &str| steno_protocol::parse_rfc3339(from).map(|d| now.duration_since(d.timestamp()).as_secs_f64());
+        if let Some((ts, Some(t0), t1)) = last
+            && let Some(elapsed) = secs(&ts)
+        {
+            // A sentence is saved once said: `now` is at least at its end.
+            return Ok(Some((t0 + elapsed.max(0.0)).max(t1.unwrap_or(t0))));
+        }
+        let Some(m) = self.get_meeting(meeting_id)? else { return Ok(None) };
+        Ok(secs(&m.started_at).map(|s| s.max(0.0)))
+    }
+
+    /// The sentences said around `at_s` (from `before` seconds earlier to `after` seconds later),
+    /// asides and echoes left out: the passage a note or a marked moment relates to.
+    pub fn passage_at(&self, meeting_id: &str, at_s: f64, before: f64, after: f64) -> Result<Vec<Segment>> {
+        Ok(self
+            .segments(meeting_id, false, false)?
+            .into_iter()
+            .filter(|s| {
+                let (a, b) = (s.t0.unwrap_or(f64::MIN), s.t1.or(s.t0).unwrap_or(f64::MIN));
+                b >= at_s - before && a <= at_s + after
+            })
+            .collect())
     }
 }

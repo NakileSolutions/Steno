@@ -129,9 +129,10 @@
         : t('Aucun résultat pour « {q} ».', { q: searched }),
   );
 
-  /** A report excerpt opens the report; a sentence opens the transcript at that sentence. */
+  /** A report excerpt opens the report, a note the notes; a sentence opens the transcript at that sentence. */
   function hitLink(meetingId: string, h: SearchHit): string {
     if (h.kind === 'report') return href(`/meetings/${meetingId}?tab=report`);
+    if (h.kind === 'note') return href(`/meetings/${meetingId}?tab=notes`);
     return href(`/meetings/${meetingId}?tab=transcript${h.segment_id != null ? `&segment=${h.segment_id}` : ''}`);
   }
 </script>
@@ -197,7 +198,7 @@
           {#each g.hits as h, i (i)}
             <li>
               <a class="hit" href={hitLink(g.id, h)}>
-                <span class="kind" class:rep={h.kind === 'report'}>{h.kind === 'report' ? t('Compte rendu') : h.ts ? time(h.ts) : t('Transcription')}</span>
+                <span class="kind" class:rep={h.kind !== 'segment'}>{h.kind === 'report' ? t('Compte rendu') : h.kind === 'note' ? t('Note') : h.ts ? time(h.ts) : t('Transcription')}</span>
                 <span class="snip">{@html highlight(cleanSnippet(h.snippet, searched), searched)}</span>
               </a>
             </li>

@@ -290,6 +290,7 @@ Migrations after `001_init.sql` (the schema above):
 | `019_meeting_merges.sql` | `meeting_merges(share_id PRIMARY KEY, meeting_id NOT NULL REFERENCES meetings(id) ON DELETE CASCADE, merged_from, merged_at NOT NULL, exported_at NOT NULL, labels NOT NULL DEFAULT '{}')`, index `meeting_merges(meeting_id)`: meeting files merged into one of the user's meetings (§5, "`.steno` files", Merge). `share_id`: the file's meeting, merged into one meeting at most; `merged_from` (sender's name, `NULL` when the file gives none) and `exported_at` are those of the newest file merged; `labels`: JSON object from the file's speaker labels to the labels their sentences took. `decisions.merged_from TEXT`, `actions.merged_from TEXT`, `report_refs.merged_from TEXT`: the share id of the file a merge added the row from (`NULL` for every other row); a summary or a correlation written again keeps those rows. "Delete everything" empties it. |
 | `020_action_sources.sql` | `actions.source TEXT NOT NULL DEFAULT 'summary'`: `summary` (written by its meeting's summary) or `user` (noted by voice or typed while listening, `add_action`); an action saved before is `user` when a note of its meeting has the same text. `actions.due_restated INTEGER NOT NULL DEFAULT 0`: `1` when a later meeting's summary restated the action with a new due date (`continues`), `0` = the date its own summary gave. A new version of a meeting's summary merges its actions instead of replacing them (issue #188): each action it writes takes the row it matches best, each row once: owners that may be the same person (one missing, equal once normalized, or one starting with the other's words) and the same text once normalized, or at least 70 % of their significant words in common (normalized words of 3 characters or more, or holding a digit; Jaccard index) with the same words holding a digit. The row keeps its id, place and status (`done`), takes the new wording, owner (when one is given) and due date, except a due date set by a later meeting (`due_restated`), and loses its check. Other actions are new rows (`open`); the rows left over are deleted, except the user's. Rows a merged file added (`merged_from`) stay out of it, as before. |
 | `021_meeting_indexes.sql` | Indexes `decisions(meeting_id)`, `decisions(replaced_in)`, `notes(meeting_id)`, `report_refs(meeting_id)`, `drafts(meeting_id)`: a meeting's rows (its page, its summary, a delete's `ON DELETE` actions) are looked up without scanning the table. No change to the data. |
+| `022_meeting_notepad.sql` | Notepad during the meeting (#944): `notes.at_s REAL` (seconds on the transcript's timeline, the base of `segments.t0`, when the note was started while listening; `NULL` for a note added after the meeting), `notes.kind TEXT NOT NULL DEFAULT 'text'` (`text` or `mark`: "mark this moment", `at_s` is the point and the text an optional label), `notes.private INTEGER NOT NULL DEFAULT 0` (started during an aside: never in the summary, exports, `.steno` files, search results for the agent, the MCP server). `notes_fts` (FTS5 on `notes.text`, kept by triggers, filled from the existing notes). A note is addressed by its `id`, or by `(meeting_id, at_s)`: the passage it relates to is read again from the transcript at that time, so it survives re-transcription. |
 
 The three tables of `003` and `005`, `meeting_shares` (`017`) and `meeting_merges` (`019`) are children of `meetings` with `ON DELETE CASCADE`; `project_shares` (`018`) is a child of `projects` with `ON DELETE CASCADE`.
 
@@ -775,7 +776,7 @@ Structure (default values):
     ],
     "silence_ms": 1000,
     "vocabulary": [],
-    "shortcuts": { "toggle": "Ctrl+Alt+S", "aside": "Ctrl+Alt+Space", "quick_note": "Ctrl+Alt+N" },
+    "shortcuts": { "toggle": "Ctrl+Alt+S", "aside": "Ctrl+Alt+Space", "quick_note": "Ctrl+Alt+N", "mark": "Ctrl+Alt+M" }, // mark: "mark this moment" in the meeting being listened to (absent from older files: the default)
     "final_transcription": "auto", // end-of-meeting retranscription language: "auto" (interface language), an ISO code ("fr"…) or "off"
     "island": true                // macOS: island at the top centre of the screen while listening
   },
@@ -1078,7 +1079,11 @@ type MeetingSummary = Meeting & { correlated: boolean; open_actions: number;
 type Segment = { id: number; meeting_id: string; seq: number; ts: string; t0: number | null; t1: number | null;
   channel: Channel; speaker: string; text: string; private: boolean; is_echo: boolean; request_id: string | null };
 type Speaker = { label: string; display_name: string | null };
-type Note = { id: number; meeting_id: string; ts: string; text: string; source: "user" | "voice" };
+type Note = { id: number; meeting_id: string; ts: string; text: string; source: "user" | "voice" | "shared";
+  at_s: number | null; kind: "text" | "mark"; private: boolean };
+// text: Markdown as typed (a `#` heading or a `-` list item keeps the outline); at_s: seconds on the
+// transcript's timeline when started while listening (null after the meeting); kind "mark": "mark this
+// moment" (text: an optional label); private: started during an aside (shown to the user only)
 type Request = { id: string; meeting_id: string | null; created_at: string;
   origin: "voice" | "text" | "hotkey" | "cli"; intent: "search" | "check" | "note" | "recap" | "cancel" | "stop" | "history";
   query: string; context_seconds: number | null; tier: "quick" | "search" | "summary";
@@ -1160,7 +1165,7 @@ type ArchiveImportOutcome = { files: { name: string; meeting: ImportOutcome | nu
   project: ProjectImportOutcome | null /* a project file */;
   error: string | null /* not imported (unreadable, or its import failed): nothing of it written */ }[] };
 type SearchHit = { meeting_id: string; title: string | null; started_at: string;
-  kind: "segment" | "report"; snippet: string; ts: string | null;
+  kind: "segment" | "report" | "note"; snippet: string; ts: string | null;
   segment_id: number | null /* the sentence a "segment" hit comes from (`?tab=transcript&segment=<id>` opens at it); null for a report */ };
 type LiveState = { state: "idle" | "listening" | "paused" | "processing";
   /* processing: listening is stopped and the core is still saving the sidecar's last sentences
@@ -1279,9 +1284,10 @@ type RecordingImport = { id: string; file_name: string; title: string;
 | `preview_delete_meetings` | `ids: string[]` | `BulkOutcome<string>`: what `delete_meetings` would delete and leave out now; nothing is deleted. The confirmation names the meetings left out before the user confirms |
 | `delete_meetings` | `ids: string[]` | `BulkOutcome<string>`: each meeting deleted as by `delete_meeting` (run and cache folders, the agent's session, its automatic export; backups marked outdated); a meeting being listened to (`live`), a planned one (`planned`) and an unknown id (`not_found`) are left out, each one checked just before its deletion; one whose deletion fails is left out (`failed`) and the others are still deleted. One `steno://meetings` at the end, when something was deleted. `ids`: [Bulk deletion ids](#bulk-deletion-ids) (§9), refused as a whole before anything is deleted. `steno meetings delete <id>… [--yes]` runs the same deletion |
 | `rename_speaker` | `meetingId, label, displayName` | `null` (unknown meeting: "meeting not found") |
-| `add_note` | `meetingId, text` | `Note` (an empty note is refused; unknown meeting: "meeting not found") |
-| `update_note` | `id: number, text` | `null` |
-| `delete_note` | `id: number` | `null` |
+| `add_note` | `meetingId, text` | `Note` (an empty note is refused; unknown meeting: "meeting not found"). For the meeting being listened to, `at_s` is where the note falls on the transcript (the last sentence saved, plus the time since it was said; else the time since the start) and `private` is the aside's state; `steno://notes` follows. Island (macOS): the live meeting only |
+| `update_note` | `id: number, text` | `null` (saved at every change by the notepad; a marked moment may be left without text) |
+| `delete_note` | `id: number` | `null`; `steno://notes` follows |
+| `mark_moment` | `meetingId?: string` (default: the live meeting; the island always marks the live meeting) | `Note` of `kind: "mark"`, empty text, at the current point of the meeting being listened to; "no meeting in progress for this note" when nothing is listened to. `steno://notes` follows. The global shortcut `audio.shortcuts.mark` and `steno-app --mark` do the same |
 | `regenerate_report` | `id` | `null` (a summary waiting for the agent's quota starts at once instead of being queued twice) |
 | `get_meeting_context` | `id` | `MeetingContext` `{meeting_id, resumable_until, text, template, files: ContextFile[], report_at, inherited_template, inherited_source, series?, series_title?, series_project_id?}` (without the documents' text; `resumable_until`: UTC time until which `resume_stopped_meeting` accepts this meeting, else `null`; `report_at`: UTC time when writing starts if it is still waiting; without a format of its own, `inherited_template` is the project's format (`inherited_source = "project"`), else the last meeting with the same title's (`"title"`); `series`: calendar series of the recurring event the meeting comes from, its title, and the project the series is linked to; `quota`: `QuotaWait {kind: "report" \| "correlate", agent, until}` when the summary or the correlation waits for the agent's quota, `until` being the next try in UTC, `report_at` is then `null`; `in_progress: ("report" \| "correlate")[]`: the summary and the correlation being written or queued to start now, not those waiting for `report_at` or `quota`; `report` also while a summary asked for waits for the diarization (the report tab shows them in progress whatever tab was open when they were asked); `failure`: `JobFailure {kind: "report" \| "correlate", error}` when the meeting's last summary or correlation failed, `error` in the user's language (500 characters at most), `null` once a newer one is queued). A `steno://meetings` follows the end of every summary and correlation, whatever the outcome |
 | `set_meeting_context` | `id, text, template?` | `MeetingContext` (`template`: a format's id, `null` = the settings' default format) |
@@ -1307,7 +1313,7 @@ type RecordingImport = { id: string; file_name: string; title: string;
 | `template_from_example` | `example` | `TemplateDraft` `{name, instructions}`: format the agent infers (tier `quick`, no tool) from a pasted summary; nothing is saved |
 | `list_report_templates` | — | `Template[]` `{id, name, description, instructions, builtin}`: built-in formats (`standard`, `daily`, `client`, `atelier`, `arbitrage`, `mail`, `slack`; their `name` and `description` in the interface language), then custom formats (`report.templates`) |
 | `correlate` | `id` | `null` (refused while a correlation of the meeting is queued or running; one `steno://meetings`) |
-| `export_meeting` | `id, format?: "markdown" \| "txt" \| "srt" \| "vtt"` | `string` (full Markdown by default; `txt`/`srt`/`vtt`: transcript only). Fixed headings, reference status and speaker labels in the interface language, as the interface shows them (`Moi` → "Me", `Eux-2` → "Speaker 2"; a speaker's name as given); the summary stays as written. The automatic export and `steno export` follow it too |
+| `export_meeting` | `id, format?: "markdown" \| "txt" \| "srt" \| "vtt"` | `string` (full Markdown by default, with a "Notes taken during the meeting" section before the transcript: the user's notes as typed, without those of an aside, their headings two levels down, each followed by the last two sentences said in the 30 s before it; `txt`/`srt`/`vtt`: transcript only). Fixed headings, reference status and speaker labels in the interface language, as the interface shows them (`Moi` → "Me", `Eux-2` → "Speaker 2"; a speaker's name as given); the summary stays as written. The automatic export and `steno export` follow it too |
 | `save_export` | `id, format` | `string \| null` (app: « Enregistrer sous… » ("Save as…") window, then write; null if cancelled or outside the app) |
 | `export_meeting_file` | `id, transcript?: boolean` (default `false`), `password?: string` | `string`: the meeting as a `.steno` file, in base64 (see "`.steno` files" below), protected by `password` when one is given ("Protected files" below). Gives the meeting its share id the first time. Refused for a confidential meeting, for a planned or live one, and for a password of fewer than 8 or more than 1,024 characters (checked first: no share id is given then) |
 | `inspect_meeting_file` | `data: string` (base64, 32 MB at most, plus 77 bytes for a protected file), `password?: string` | `SharePreview`: what the file holds, of either kind (a meeting, or a project: "`.steno` files", Project files), and the local meetings (and project) it already is; nothing is written. A protected file without `password`: `PasswordRequired` (code `password_required`); with a wrong one, or a damaged file: « mot de passe incorrect ou fichier endommagé » (`Failed`). A plain file ignores `password` |
@@ -1328,7 +1334,7 @@ type RecordingImport = { id: string; file_name: string; title: string;
 | `import_archive` | `data: string` (base64, 32 MB at most), `password?: string, projectId?: number, confidential?: boolean, update?: boolean` | `ArchiveImportOutcome`: each file imported in its own transaction ("`.steno` files", Archives): a meeting file as by `import_meeting_file`, into `projectId` (none: no project); a project file as by `import_project_file`, into the project already imported from a file of the same project when it is not archived, otherwise into a new one; `confidential` and `update` as there. A file that cannot be read, or whose import fails, is listed with its reason and nothing of it is written; the others are imported. Never merged. One `steno://meetings` at the end, when something was written. Refused, writing nothing, for an unknown or archived `projectId`, and as `inspect_archive` refuses the archive |
 | `print_window` | — | `null` (app: prints the window, hence PDF; outside the app: `window.print()` in the interface) |
 | `open_main` | `route?: string` | `null` (app: shows the main window with the Dock icon and opens `route` in it; called by the menu bar panel; outside the app the UI navigates by itself) |
-| `search` | `query, projectId?: number` | `SearchHit[]`: at most 100 sentences (`segment`), then at most 100 summary hits (`report`), each kind by relevance, not by date. With `projectId`: that project's meetings only. The search screen says when a kind reached 100 and shows the date range of the earliest and latest meeting found |
+| `search` | `query, projectId?: number` | `SearchHit[]`: at most 100 sentences (`segment`), then at most 100 notes (`note`, none typed during an aside; `ts`: when it was started), then at most 100 summary hits (`report`), each kind by relevance, not by date. With `projectId`: that project's meetings only. The search screen says when a kind reached 100 and shows the date range of the earliest and latest meeting found |
 | `list_actions` | `filter: { status?, owner?, from?, to?, projectId?: number }` | `Action[]` |
 | `set_action_status` | `id: number, status` | `null` |
 | `list_decisions` | `since?: string, projectId?: number` | `Decision[]` |
@@ -1418,14 +1424,15 @@ the file; the user passes it on as they like, nothing is sent anywhere. Version 
   started_at, ended_at, call_app, summary: { markdown, provider, model } | null, refs: [{ kind, ref, title,
   url, verified: bool, note }], decisions: [{ text }], actions: [{ owner, text, due, status: "open" | "done",
   check: { status, evidence, url, checked_at } | null }], speakers: [{ label, display_name }],
-  participants: [{ name }], segments: [{ ts, t0, t1, speaker, text }] }`. `segments` only when
-  `transcript` is true. `refs` are the summary's links to code and tools (`report_refs`, `ReportRef`
+  participants: [{ name }], segments: [{ ts, t0, t1, speaker, text }], notes: [{ ts, at_s, kind: "text" | "mark",
+  text }] }`. `segments` and `notes` only when `transcript` is true (`notes`: the sender's notepad, its
+  outline as typed, without the notes of an aside; `at_s` on the timeline of `t0`, may be `null`). `refs` are the summary's links to code and tools (`report_refs`, `ReportRef`
   without its `id`; `kind`, `ref`, `title`, `note` may be `null`); `check` is the agent's last check of
   the action (`ActionCheck`, `evidence` may be `null`).
 
 Unknown fields are ignored (a later version 1 may add some); a higher `version` is refused with « this
-file was made by a newer version of Sténo ». `refs` and `check` were added within version 1: a file
-without them has no references and no checks.
+file was made by a newer version of Sténo ». `refs`, `check` and `notes` were added within version 1: a
+file without them has no references, no checks and no notes.
 
 **Export** (`export_meeting_file`, `steno export <id> --format steno [--password-file <file>]`,
 protected by a password when one is given: "Protected files" below): refused for a confidential
@@ -1441,8 +1448,9 @@ without one is left out entirely, since it may name something only the sender ca
 check is written when its `checked_at` is a readable time not more than 24 hours ahead of the clock
 (a stored status other than `done`, `in_progress`, `not_started`, `unknown` is written as
 `unknown`); its link only when it is such an https link (`null` otherwise). Their texts are written on one line and cut to the reading
-limits below (`…` at the end); at most 500 references. Never the audio, notes, questions, drafts,
-meeting context, documents or participants' emails. The meeting keeps its `share_id`
+limits below (`…` at the end); at most 500 references. Never the audio, questions, drafts,
+meeting context, documents, notes typed during an aside or participants' emails; the other notes only
+with the transcript. The meeting keeps its `share_id`
 (`meeting_shares`) from one export to the next; an imported meeting keeps the one of its file. The
 file is read back as the recipient will read it before it is returned.
 
@@ -1460,7 +1468,9 @@ A reference's `url`, and a check's `url` when it is not `null`, must be an https
 bytes with a host and no user name or password (« invalid link in refs / check »); a check's `status`
 must be one of the four above (« unknown status in check ») and its `checked_at` an RFC 3339 time not
 more than 24 hours after the reader's clock, as `exported_at`. Such a file is refused, not cleaned.
-Limits: 200,000 segments, 5,000 decisions or actions, 1,000 speakers or participants, 500 references;
+Limits: 200,000 segments, 5,000 decisions or actions, 5,000 notes (a note 20,000 characters, multi-line;
+`at_s` absent or finite and not negative, `ts` RFC 3339; an unknown `kind` is `text`, an empty `text`
+note is left out), 1,000 speakers or participants, 500 references;
 title 500 characters, a name, owner, due date, provider, model or call app 200, a segment 20,000, a
 decision or an action 5,000, the summary 2 MB; a reference's `kind` or `ref` 200, its `title` 300, its
 `note` 600, a check's `evidence` 600. Single-line fields (title, names, speaker, owner, due date,
@@ -1526,7 +1536,8 @@ check is more recent than the file's (`checked_at`, instants compared) or the fi
 it takes the file's. Its title, project and confidentiality stay the recipient's. Otherwise a new
 meeting (`created`): id `YYYY-MM-DD-HHMM-<slug>` from the local time of `started_at`, status `done`,
 `title_source = "user"`, times in the local zone, sentences on channel `them` (none private, none an
-echo), participants as `manual` without email, the summary as a version not correlated and its
+echo), the file's notes with `source = "shared"` (an update replaces those, never the recipient's own
+notes; a merge does not bring notes), participants as `manual` without email, the summary as a version not correlated and its
 references (`report_refs`), actions with their status and their check (`checked_at` in the local
 zone). It is confidential when asked, when its project is, or when its title has an excluded word
 (Settings → Privacy); its project must exist and not be archived. `get_meeting` then returns `import`.
@@ -1815,6 +1826,7 @@ unzipped; the archive itself has no manifest.
 | `steno://settings` | `Settings` (settings saved: every window and the native menu follow the language, wake word and shortcuts; an open Settings screen shows them, keeping the fields being edited) |
 | `steno://local-model` | `LocalDownload` (download of a local model: progress, checksum check, end) |
 | `steno://recording-import` | `RecordingImport` (recording import: start, progress about once a second, end) |
+| `steno://notes` | `{ meeting_id }` (a note added or deleted: voice, "mark this moment", island, another window; the notepad reads the notes again) |
 
 ---
 
@@ -1884,7 +1896,8 @@ exactly the dispatcher's commands, no more, no less.
 ## 8. Desktop app: command-line actions
 
 `steno-app --toggle` (start / stop listening), `--aside` (aside, as a toggle; toggles during a
-meeting only, no effect otherwise), `--note` (quick note), `--show` (open the window). A second
+meeting only, no effect otherwise), `--note` (quick note), `--mark` ("mark this moment" in the meeting
+being listened to, with a short notification), `--show` (open the window). A second
 instance passes the action to the app already running (`tauri-plugin-single-instance`), then
 exits; if the app is not running, it starts and runs the action. Used for the desktop's custom
 shortcuts under Wayland, where Tauri's global shortcuts do not work, and for the desktop entry's

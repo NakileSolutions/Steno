@@ -1374,3 +1374,10 @@ fn team_file_with_only_a_delay() {
     let r = mine.merge_team_toml("[report]\nauto_summary = false\ncontext_delay_s = 60\n").unwrap().report;
     assert_eq!((r.auto_summary, r.context_delay_s), (false, 60));
 }
+
+/// Shortcuts saved before "mark this moment" existed keep theirs and get its default (#944).
+#[test]
+fn shortcuts_saved_without_mark_get_its_default() {
+    let s: Shortcuts = serde_json::from_str(r#"{"toggle":"Ctrl+Alt+T","aside":"Ctrl+Alt+Space","quick_note":"Ctrl+Alt+J"}"#).unwrap();
+    assert_eq!((s.toggle.as_str(), s.quick_note.as_str(), s.mark.as_str()), ("Ctrl+Alt+T", "Ctrl+Alt+J", "Ctrl+Alt+M"));
+}

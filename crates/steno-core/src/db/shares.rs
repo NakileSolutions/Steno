@@ -196,6 +196,14 @@ fn write_content(t: &Transaction<'_>, meeting_id: &str, m: &ImportedMeeting<'_>)
         for (seq, seg) in (1_i64..).zip(&s.segments) {
             insert.execute(params![meeting_id, seq, local_text(&seg.ts), seg.t0, seg.t1, seg.speaker, seg.text])?;
         }
+        // The sender's notes replace those a previous import of the file brought; the user's own
+        // notes stay.
+        t.execute("DELETE FROM notes WHERE meeting_id=?1 AND source='shared'", [meeting_id])?;
+        let mut insert =
+            t.prepare("INSERT INTO notes (meeting_id, ts, text, source, at_s, kind, private) VALUES (?1,?2,?3,'shared',?4,?5,0)")?;
+        for n in &s.notes {
+            insert.execute(params![meeting_id, local_text(&n.ts), n.text, n.at_s, n.kind])?;
+        }
     }
     for sp in &s.speakers {
         t.execute(

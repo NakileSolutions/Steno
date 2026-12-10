@@ -417,8 +417,25 @@ const en: Record<string, string> = {
   'Supprimer cette note ?': 'Delete this note?',
   'La note que vous modifiiez a été supprimée ailleurs. Votre texte est dans le champ « Ajouter une note », prêt à être ajouté.':
     'The note you were editing was deleted elsewhere. Your text is in the “Add a note” box, ready to add.',
-  'Vos notes sont fusionnées dans le compte rendu (section « Mes notes »). Les modifications sont enregistrées en quittant le champ.':
-    'Your notes are merged into the summary (“My notes” section). Changes are saved when you leave the field.',
+  'Vos notes orientent le compte rendu : il suit leurs titres et les reprend dans « Mes notes », avec le passage de la transcription auquel elles se rapportent. Les notes prises pendant un aparté n’y figurent pas. Chaque modification est enregistrée.':
+    'Your notes shape the summary: it follows their headings and lists them under “My notes”, with the transcript passage each one relates to. Notes taken during an aside are left out. Every change is saved.',
+  'Notée pendant un aparté : exclue du compte rendu': 'Taken during an aside: left out of the summary',
+  'Moment marqué': 'Marked moment',
+  'Moment marqué — ajouter un libellé': 'Marked moment — add a label',
+  'Moment marqué à {time}': 'Moment marked at {time}',
+  'Notes prises pendant la réunion': 'Notes taken during the meeting',
+
+  // Notepad on the Live screen and in the island (#944)
+  'Marquer ce moment': 'Mark this moment',
+  'Notes de la réunion': 'Meeting notes',
+  'Ajoute une ligne à l’heure actuelle de la transcription ({k})': 'Adds a line at the current point of the transcript ({k})',
+  'Noter quelque chose…': 'Note something…',
+  'Aparté : vos notes restent privées et hors du compte rendu.': 'Aside: your notes stay private and out of the summary.',
+  'Entrée : nouvelle ligne · « # » titre · « - » liste · {k} : marquer ce moment': 'Enter: new line · “#” heading · “-” list · {k}: mark this moment',
+  'Ajouté aux notes de la réunion.': 'Added to the meeting’s notes.',
+  'Moment marqué dans les notes.': 'Moment marked in the notes.',
+  '(aparté : hors du compte rendu)': '(aside: left out of the summary)',
+  'Ajouter aux notes de la réunion': 'Add to the meeting’s notes',
   'Dictée à Sténo': 'Dictated to Sténo',
   'Note de {time}': 'Note from {time}',
   'Supprimer la note': 'Delete note',

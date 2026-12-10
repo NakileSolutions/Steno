@@ -916,7 +916,7 @@ async fn answer_request(inner: &Inner, job: &Job, req: &Request, cancel: &Cancel
             let m = meeting.as_ref().context("aucune réunion à récapituler")?;
             let segs = inner.db.segments(&m.id, false, false)?;
             let names = crate::prompts::speaker_names(&inner.db.speakers(&m.id)?);
-            let prompt = crate::prompts::recap(m, &crate::prompts::format_transcript(&segs, &names), &inner.db.notes(&m.id)?)
+            let prompt = crate::prompts::recap(m, &crate::prompts::format_transcript(&segs, &names), &inner.db.public_notes(&m.id)?)
                 + crate::i18n::answer_language(inner.lang());
             AgentCall {
                 // An aside neither resumes nor saves the meeting's session.
@@ -962,7 +962,7 @@ async fn answer_request(inner: &Inner, job: &Job, req: &Request, cancel: &Cancel
                 None => String::new(),
             };
             let notes = match &meeting {
-                Some(m) => inner.db.notes(&m.id)?,
+                Some(m) => inner.db.public_notes(&m.id)?,
                 None => vec![],
             };
             let mut prompt = crate::prompts::live_request(meeting.as_ref(), intent, &req.query, &context, &notes, &sources, &now);

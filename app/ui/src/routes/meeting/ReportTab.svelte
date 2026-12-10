@@ -8,7 +8,7 @@
   import { stenoShareItem } from '../../lib/stenoFiles.svelte';
   import Menu, { type MenuItem } from '../../lib/components/Menu.svelte';
   import { initial, speakerColor, speakerName } from '../../lib/components/speakers';
-  import { isEmptyBody, splitReport } from '../../lib/report';
+  import { isEmptyBody, notesMarkdown, splitReport } from '../../lib/report';
   import { reportLang } from '../../lib/contentLang.svelte';
   import Markdown from '../../lib/components/Markdown.svelte';
   import Icon from '../../lib/components/Icon.svelte';
@@ -108,7 +108,9 @@
   async function print() {
     if (!report) return;
     try {
-      await printDocument(reportHtml(docTitle, docDate, report.markdown));
+      // The notes as typed follow the summary, as in the Markdown export.
+      const notes = notesMarkdown(detail.notes, t('Notes prises pendant la réunion'), t('Moment marqué'));
+      await printDocument(reportHtml(docTitle, docDate, report.markdown + notes));
     } catch (e) {
       toastError(e);
     }

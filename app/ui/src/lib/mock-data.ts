@@ -201,8 +201,8 @@ function daily(): MeetingStore {
       { label: 'Eux-2', display_name: null },
     ],
     notes: [
-      { id: nextIds.note(), meeting_id: id, ts: iso(plus(start, 287)), text: "Vérifier le quota de l'API des stations avec l'équipe plateforme.", source: 'voice' },
-      { id: nextIds.note(), meeting_id: id, ts: iso(plus(start, 305)), text: 'Prévenir le support avant la mise en production de mardi.', source: 'user' },
+      { id: nextIds.note(), meeting_id: id, ts: iso(plus(start, 287)), text: "Vérifier le quota de l'API des stations avec l'équipe plateforme.", source: 'voice', at_s: 287, kind: 'text', private: false },
+      { id: nextIds.note(), meeting_id: id, ts: iso(plus(start, 305)), text: 'Prévenir le support avant la mise en production de mardi.', source: 'user', at_s: 305, kind: 'text', private: false },
     ],
     requests, reports, refs,
     decisions: [
@@ -508,7 +508,7 @@ export function defaultSettings(): Settings {
       final_transcription: 'auto',
       island: true,
       vocabulary: ['ms-booking', 'ms-stations', 'ms-pricing', 'ORION', 'Brindille'],
-      shortcuts: { toggle: 'Ctrl+Alt+S', aside: 'Ctrl+Alt+Space', quick_note: 'Ctrl+Alt+N' },
+      shortcuts: { toggle: 'Ctrl+Alt+S', aside: 'Ctrl+Alt+Space', quick_note: 'Ctrl+Alt+N', mark: 'Ctrl+Alt+M' },
     },
     correlation: { mode: 'on_demand', budget: 30, exclude_words: ['1:1', 'RH', 'entretien', 'perso'] },
     privacy: {

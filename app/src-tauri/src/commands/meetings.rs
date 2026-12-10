@@ -88,22 +88,36 @@ pub(crate) fn rename_speaker(
     st.core.db().rename_speaker(&meeting_id, &label, &display_name).map_err(er)
 }
 
+/// The island's quick-add line (macOS) adds to the live meeting only.
 #[tauri::command(async)]
 pub(crate) fn add_note(window: tauri::WebviewWindow, st: State<'_, AppState>, meeting_id: String, text: String) -> R<Note> {
-    main_window_only(&window)?;
+    if window.label() != "main" {
+        let live = st.core.db().live_meeting().map_err(er)?.map(|m| m.id);
+        if live.as_deref() != Some(meeting_id.as_str()) {
+            return Err(e("commande réservée à la fenêtre principale de Sténo"));
+        }
+    }
     st.core.add_note(&meeting_id, &text).map_err(er)
+}
+
+/// "Mark this moment": from the main window (Live screen) or the island, always the meeting being
+/// listened to when the island asks.
+#[tauri::command(async)]
+pub(crate) fn mark_moment(window: tauri::WebviewWindow, st: State<'_, AppState>, meeting_id: Option<String>) -> R<Note> {
+    let meeting_id = if window.label() == "main" { meeting_id } else { None };
+    st.core.mark_moment(meeting_id.as_deref()).map_err(er)
 }
 
 #[tauri::command(async)]
 pub(crate) fn update_note(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64, text: String) -> R<()> {
     main_window_only(&window)?;
-    st.core.db().update_note(id, &text).map_err(er)
+    st.core.update_note(id, &text).map_err(er)
 }
 
 #[tauri::command(async)]
 pub(crate) fn delete_note(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64) -> R<()> {
     main_window_only(&window)?;
-    st.core.db().delete_note(id).map_err(er)
+    st.core.delete_note(id).map_err(er)
 }
 
 #[tauri::command(async)]

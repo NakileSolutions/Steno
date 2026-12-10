@@ -72,6 +72,13 @@ propose un message à coller dans le chat de l'appel. Détails dans
   code…), toujours en lecture seule.
 - **Compte rendu** : décisions, actions qui / quoi / échéance, questions ouvertes, points
   techniques, vos notes. Les apartés n'y figurent jamais.
+- **Bloc-notes pendant la réunion** : tapez vos notes sur l'écran En direct pendant que Sténo
+  écoute (ou dans l'îlot sur macOS). Chaque ligne est placée sur la chronologie de la
+  transcription et enregistrée au fil de la frappe ; « Marquer ce moment » (⌘⇧M sur l'écran En
+  direct, ⌃⌥M partout) ajoute une ligne sans rien taper. Le compte rendu suit vos titres et vos
+  listes, donne plus de poids à vos notes et cite sous « Mes notes » le passage auquel chacune se
+  rapporte. Les notes tapées pendant un aparté n'y figurent pas. Elles sont dans les exports
+  Markdown et PDF, les fichiers `.steno` (avec la transcription) et la recherche.
 - **IA locale pour les comptes rendus** (facultative, **expérimentale** : la qualité des comptes
   rendus n'est pas encore mesurée, et le modèle par défaut peut changer) : un modèle qui tourne
   sur votre ordinateur rédige les comptes rendus, sans connexion ni abonnement. Réglages → Agent IA
@@ -415,7 +422,7 @@ Particularités de Linux :
   « Navigateur ». Sténo capte le son de l'app de l'appel seule, pas celui des autres apps.
 - **Raccourcis globaux** : ils fonctionnent sous X11. Sous Wayland (session par défaut
   d'Ubuntu), créez-les dans Paramètres › Clavier › Raccourcis personnalisés avec les commandes
-  que Sténo affiche (`steno-app --toggle`, `--aside`, `--note`). Le menu de l'icône et le
+  que Sténo affiche (`steno-app --toggle`, `--aside`, `--note`, `--mark`). Le menu de l'icône et le
   raccourci de bureau proposent aussi ces actions.
 - **Barre d'état** : sous GNOME, l'icône de Sténo demande l'extension « AppIndicator »
   (installée par défaut sur Ubuntu). L'icône, blanche sur un contour sombre, se lit sur les
@@ -515,7 +522,7 @@ autres variables d'environnement lues par Sténo :
 | Barre de menu (barre d'état sous Linux) | Démarrer / arrêter l'écoute, réunion en présentiel, pause, micro coupé, dernières réponses, ouvrir Sténo |
 | Fenêtre | Réunions (compte rendu, transcription, demandes, notes, contexte), Projets, En direct, Recherche, Décisions & actions, Réglages · zoom ⌘+ / ⌘− / ⌘0 (Linux : Ctrl) |
 | Voix | « *OK Sténo, cherche / vérifie / note / résume / annule…* », « *OK Sténo, arrête l'écoute* » (français ou anglais ; mot d'appel et verbes réglables) |
-| Raccourcis | ⌃⌥S démarrer/arrêter · ⌃⌥Espace aparté (maintenir) · ⌃⌥N note rapide (Linux : Ctrl+Alt+…, ou `steno-app --toggle / --aside / --note` liés dans les réglages du bureau). Un raccourci impossible à enregistrer (pris par une autre app, mal écrit) est signalé une fois par une notification et n’est plus affiché dans le menu |
+| Raccourcis | ⌃⌥S démarrer/arrêter · ⌃⌥Espace aparté (maintenir) · ⌃⌥N note rapide · ⌃⌥M marquer ce moment dans les notes (Linux : Ctrl+Alt+…, ou `steno-app --toggle / --aside / --note / --mark` liés dans les réglages du bureau). Un raccourci impossible à enregistrer (pris par une autre app, mal écrit) est signalé une fois par une notification et n’est plus affiché dans le menu |
 | CLI | `steno ask "qu'a-t-on décidé sur l'export ?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--password-file <fichier>] [--out <dossier>]` · `steno export-project <id> [--transcript] [--password-file <fichier>] [--out <dossier>]` · `steno import <fichier>.steno [--project <id>] [--confidential] [--update] [--password-file <fichier>]` · `steno import <fichier>.steno --merge-into <id de réunion>` · `steno export-selection --meetings <id>… | --projects <id>… --out <dossier> [--transcript] [--password-file <fichier>]` · `steno import <fichier>.zip [--project <id>] [--confidential] [--update] [--password-file <fichier>]` · `steno import <enregistrement> [--title <titre>] [--date <date>] [--project <id ou nom>] [--confidential] [--context <texte>]` · `steno meetings delete <id>… [--yes]` · `steno doctor` · `steno mcp` · `steno skill install` · toutes les commandes : [`docs/cli.md`](docs/cli.md) (en anglais) |
 
 `steno ask` ne sort avec 0 que s'il a affiché une réponse : 1 quand il n'y en a pas (échec de

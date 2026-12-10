@@ -321,7 +321,9 @@ async fn daily_complete_compte_rendu_et_correlation() {
     // search said during the meeting reaches the agent with the sentences said just before it.
     let search = reqs.iter().find(|r| r.intent == "search").unwrap();
     assert_eq!(wait_request(&c, &search.id).await.status, "done");
-    let prompt = last_prompt_with("erreurs Datadog sur ms-booking").expect("search prompt");
+    // The summary prompt quotes the same sentence in its transcript and may already be written.
+    let prompt = last_prompt_with("# Demande en direct (search)").expect("search prompt");
+    assert!(prompt.contains("erreurs Datadog sur ms-booking"), "{prompt}");
     let context = prompt.split("## Contexte : dernières phrases de la réunion").nth(1).unwrap();
     let context = context.split("## Notes de l'utilisateur").next().unwrap();
     assert!(context.contains("La revue de code de la MR 482 est en cours"), "{context}");

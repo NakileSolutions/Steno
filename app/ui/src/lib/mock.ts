@@ -307,6 +307,16 @@ export function createMockBackend(): Backend {
   };
   setInterval(levelTimer, 250);
 
+  /** Like the core (`add_live_note`): placed on the transcript and private during an aside when the meeting is being listened to. */
+  function liveNote(store: MeetingStore, text: string, kind: Note['kind']): Note {
+    const listening = store.meeting.status === 'live';
+    const at = listening ? Math.round((Date.now() - new Date(store.meeting.started_at).getTime()) / 100) / 10 : null;
+    const n: Note = { id: nextIds.note(), meeting_id: store.meeting.id, ts: iso(new Date()), text, source: 'user', at_s: at, kind, private: listening && live.aside };
+    store.notes.push(n);
+    emit('steno://notes', { meeting_id: store.meeting.id });
+    return n;
+  }
+
   function pushSegment(store: MeetingStore, speaker: string, text: string, priv = false): Segment {
     const start = new Date(store.meeting.started_at).getTime();
     const t0 = Math.round((Date.now() - start) / 100) / 10;
@@ -423,7 +433,7 @@ export function createMockBackend(): Backend {
       if (it === 'note') {
         req.answer_md = `Note ajoutée : **${q.replace(/^note\s*:?\s*/i, '')}**.`;
         req.summary = 'Note ajoutée.';
-        if (store) store.notes.push({ id: nextIds.note(), meeting_id: store.meeting.id, ts: iso(new Date()), text: q.replace(/^note\s*:?\s*/i, ''), source: 'voice' });
+        if (store) liveNote(store, q.replace(/^note\s*:?\s*/i, ''), 'text').source = 'voice';
       } else if (it === 'history') {
         req.answer_md = `D'après vos réunions des 30 derniers jours :\n\n- **Daily ORION** (aujourd'hui) : pagination par 500 pour le batch de stations (APP-1251).\n- **Revue d'architecture** (hier) : export Brindille par fichier SFTP quotidien.\n\n_Recherche effectuée via le serveur MCP Sténo._`;
         req.summary = 'Deux réunions pertinentes trouvées.';
@@ -1266,9 +1276,15 @@ export function createMockBackend(): Backend {
     },
     add_note: (a) => {
       const s = find(a.meetingId as string);
-      const n: Note = { id: nextIds.note(), meeting_id: s.meeting.id, ts: iso(new Date()), text: String(a.text), source: 'user' };
-      s.notes.push(n);
+      const text = String(a.text).trim();
+      if (!text) throw 'La note est vide.';
+      const n = liveNote(s, text, 'text');
       return clone(n);
+    },
+    mark_moment: (a) => {
+      const s = a.meetingId ? find(a.meetingId as string) : liveStore();
+      if (!s || s.meeting.status !== 'live') throw 'Aucune réunion en cours pour cette note.';
+      return clone(liveNote(s, '', 'mark'));
     },
     update_note: (a) => {
       for (const s of meetings) {
@@ -1278,7 +1294,11 @@ export function createMockBackend(): Backend {
       return null;
     },
     delete_note: (a) => {
-      for (const s of meetings) s.notes = s.notes.filter((x) => x.id !== a.id);
+      for (const s of meetings) {
+        if (!s.notes.some((x) => x.id === a.id)) continue;
+        s.notes = s.notes.filter((x) => x.id !== a.id);
+        emit('steno://notes', { meeting_id: s.meeting.id });
+      }
       return null;
     },
     regenerate_report: (a) => {
@@ -1608,6 +1628,10 @@ export function createMockBackend(): Backend {
           if (!seg.private && !seg.is_echo && fold(seg.text).includes(fq))
             hits.push({ meeting_id: s.meeting.id, title: s.meeting.title, started_at: s.meeting.started_at, kind: 'segment', snippet: seg.text, ts: seg.ts, segment_id: seg.id });
         }
+        for (const n of s.notes) {
+          if (!n.private && fold(n.text).includes(fq))
+            hits.push({ meeting_id: s.meeting.id, title: s.meeting.title, started_at: s.meeting.started_at, kind: 'note', snippet: n.text, ts: n.ts, segment_id: null });
+        }
         const md = s.reports.at(-1)?.markdown;
         if (md) {
           for (const line of md.split('\n')) {
@@ -1616,9 +1640,9 @@ export function createMockBackend(): Backend {
           }
         }
       }
-      // Like the core: at most 100 sentences, then at most 100 summary lines.
+      // Like the core: at most 100 sentences, then at most 100 notes, then at most 100 summary lines.
       const kind = (k: SearchHit['kind']) => hits.filter((h) => h.kind === k).slice(0, 100);
-      return [...kind('segment'), ...kind('report')];
+      return [...kind('segment'), ...kind('note'), ...kind('report')];
     },
     list_actions: (a) => {
       const f = (a.filter ?? {}) as ActionFilter;

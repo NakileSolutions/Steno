@@ -31,7 +31,7 @@ const ID = 'm-450';
 /** The notes as the core has them: what `get_meeting` answers. */
 let stored: Note[] = [];
 
-const note = (id: number, text: string): Note => ({ id, meeting_id: ID, ts: '2026-11-24T10:05:00+01:00', text, source: 'user' });
+const note = (id: number, text: string): Note => ({ id, meeting_id: ID, ts: '2026-11-24T10:05:00+01:00', text, source: 'user', at_s: null, kind: 'text', private: false });
 const detail = (): MeetingDetail => ({
   meeting: {
     id: ID, title: 'Revue du sprint Orion', title_source: null, started_at: '2026-11-24T10:00:00+01:00',

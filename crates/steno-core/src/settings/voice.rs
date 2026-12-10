@@ -74,10 +74,18 @@ pub struct Shortcuts {
     pub toggle: String,
     pub aside: String,
     pub quick_note: String,
+    /// "Mark this moment" in the meeting being listened to (#944). Absent from settings saved
+    /// before it existed: the default then.
+    pub mark: String,
 }
 
 impl Default for Shortcuts {
     fn default() -> Self {
-        Shortcuts { toggle: "Ctrl+Alt+S".into(), aside: "Ctrl+Alt+Space".into(), quick_note: "Ctrl+Alt+N".into() }
+        Shortcuts {
+            toggle: "Ctrl+Alt+S".into(),
+            aside: "Ctrl+Alt+Space".into(),
+            quick_note: "Ctrl+Alt+N".into(),
+            mark: "Ctrl+Alt+M".into(),
+        }
     }
 }

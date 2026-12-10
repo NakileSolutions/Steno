@@ -79,3 +79,39 @@ export function splitReport(md: string): ReportParts {
   parts.rest = rest.join('\n').trim();
   return parts;
 }
+
+/** A note's time on the transcript, as the transcript shows it (`12:34`, `1:02:03`). */
+export function noteClock(atS: number): string {
+  const t = Math.max(0, Math.floor(atS));
+  const mm = String(Math.floor(t / 60) % 60).padStart(2, '0');
+  const ss = String(t % 60).padStart(2, '0');
+  return t >= 3600 ? `${Math.floor(t / 3600)}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+/**
+ * The user's notes as typed, for the printed summary (PDF), as the Markdown export writes them:
+ * without those of an aside, headings two levels down under the section's, each line with its time
+ * on the transcript. Empty when there is none.
+ */
+export function notesMarkdown(
+  notes: { text: string; kind: 'text' | 'mark'; at_s: number | null; private: boolean }[],
+  heading: string,
+  markLabel: string,
+): string {
+  const lines: string[] = [];
+  for (const n of notes) {
+    if (n.private) continue;
+    const at = n.at_s != null ? ` (${noteClock(n.at_s)})` : '';
+    const text = n.text.trim();
+    if (n.kind === 'mark') {
+      lines.push(`- ⏱${at} ${markLabel}${text ? ` — ${text.replace(/\n/g, ' ')}` : ''}`);
+      continue;
+    }
+    const [first, ...rest] = text.split('\n').filter((l) => l.trim());
+    if (!first) continue;
+    const level = /^#{1,4}(?=\s)/.exec(first)?.[0].length ?? 0;
+    const line = level ? `${'#'.repeat(level + 2)} ${first.slice(level).trim()}` : /^(\s|[-*]\s)/.test(first) ? first : `- ${first}`;
+    lines.push(line + at, ...rest);
+  }
+  return lines.length ? `\n\n## ${heading}\n\n${lines.join('\n')}\n` : '';
+}

@@ -57,18 +57,14 @@ export function dateRange(groups: Pick<HitGroup, 'started_at'>[]): { from: strin
   return { from, to };
 }
 
-/** Most hits the core returns for each kind (sentences, summaries) of a search (`search`, docs/contracts.md). */
+/** Most hits the core returns for each kind (sentences, notes, summaries) of a search (`search`, docs/contracts.md). */
 export const SEARCH_LIMIT = 100;
 
 /** A kind of hit reached [SEARCH_LIMIT]: the less relevant ones were left out. */
 export function searchCapped(hits: Pick<SearchHit, 'kind'>[], limit = SEARCH_LIMIT): boolean {
-  let segments = 0;
-  let reports = 0;
-  for (const h of hits) {
-    if (h.kind === 'report') reports++;
-    else segments++;
-  }
-  return segments >= limit || reports >= limit;
+  const counts = new Map<SearchHit['kind'], number>();
+  for (const h of hits) counts.set(h.kind, (counts.get(h.kind) ?? 0) + 1);
+  return [...counts.values()].some((n) => n >= limit);
 }
 
 /** Action ouverte dont l'échéance (date ISO) est passée. Une échéance libre (« vendredi ») n'est jamais en retard. */

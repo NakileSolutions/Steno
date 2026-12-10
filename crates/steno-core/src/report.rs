@@ -887,7 +887,8 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>, supe
     let speakers = inner.db.speakers(meeting_id)?;
     let names = crate::prompts::speaker_names(&speakers);
     let transcript = crate::prompts::format_transcript(&segments, &names);
-    let notes = inner.db.notes(meeting_id)?;
+    // Notes typed during an aside stay private, as the aside's sentences: never in the summary.
+    let notes = inner.db.public_notes(meeting_id)?;
     // Requests made in an aside stay private: never in the summary.
     let requests: Vec<_> = inner.db.replayable_requests(meeting_id)?.into_iter().filter(|r| r.origin != "hotkey").collect();
     if transcript.trim().is_empty() && notes.is_empty() {

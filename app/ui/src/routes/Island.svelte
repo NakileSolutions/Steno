@@ -1,7 +1,8 @@
 <script lang="ts">
   // Island at the top centre of the screen while listening (macOS, #535): a small waveform and
   // the elapsed time; on hover (the app sends `steno://island`), the last sentences, Stop and
-  // Ask. Clicking the sentences opens the live transcript in the main window. No text during an
+  // Ask, and a quick-add line for the meeting's notes with "mark this moment" (#944). Clicking the
+  // sentences opens the live transcript in the main window. No text during an
   // aside or for a confidential meeting: the island is visible to anyone the screen is shared
   // with.
   import { onMount } from 'svelte';
@@ -51,6 +52,9 @@
   let query = $state('');
   let asked = $state<Request | null>(null);
   let error = $state('');
+  let noteText = $state('');
+  /** Short confirmation of the last note or marked moment (no text of the meeting). */
+  let noted = $state('');
 
   const lines = $derived(hidden ? [] : segments.filter((x) => !x.is_echo && !x.private).slice(-SHOWN));
 
@@ -120,6 +124,31 @@
     }
   }
 
+  /** Adds the line to the live meeting's notes (placed on the transcript by the core). */
+  async function addNote(e: SubmitEvent) {
+    e.preventDefault();
+    const text = noteText.trim();
+    if (!text || !m) return;
+    error = '';
+    try {
+      await api.addNote(m.id, text);
+      noteText = '';
+      noted = t('Ajouté aux notes de la réunion.');
+    } catch (err) {
+      error = String(err);
+    }
+  }
+
+  async function mark() {
+    error = '';
+    try {
+      const n = await api.markMoment();
+      noted = t('Moment marqué dans les notes.') + (n.private ? ` ${t('(aparté : hors du compte rendu)')}` : '');
+    } catch (err) {
+      error = String(err);
+    }
+  }
+
   // Outside the app (mock UI, tests), the hover comes from the page itself.
   const hover = (on: boolean) => {
     if (!isTauri) expanded = on;
@@ -168,7 +197,14 @@
         </p>
       {/if}
       {#if error}<p class="answer error">{error}</p>{/if}
+      {#if noted && !error}<p class="answer done" role="status">{noted}</p>{/if}
 
+      <div class="actions">
+        <form class="quick" onsubmit={addNote}>
+          <input class="input" bind:value={noteText} oninput={() => (noted = '')} placeholder={t('Noter quelque chose…')} aria-label={t('Ajouter aux notes de la réunion')} />
+        </form>
+        <button class="mark" type="button" onclick={mark} title={t('Marquer ce moment')} aria-label={t('Marquer ce moment')}><Icon name="clock" size={13} /></button>
+      </div>
       <div class="actions">
         {#if canAsk}
           <form class="ask" onsubmit={ask}>
@@ -323,16 +359,39 @@
   .answer.error {
     color: #ff8a8d;
   }
+  .answer.done {
+    color: #a9adb8;
+  }
+  .mark {
+    all: unset;
+    display: inline-grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 14px;
+    background: #1b1d24;
+    color: #f1f2f7;
+    cursor: pointer;
+  }
+  .mark:hover {
+    background: #2c2f3a;
+  }
+  .mark:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
   .actions {
     display: flex;
     gap: 8px;
     align-items: center;
   }
-  .ask {
+  .ask,
+  .quick {
     flex: 1;
     min-width: 0;
   }
-  .ask .input {
+  .ask .input,
+  .quick .input {
     width: 100%;
     height: 28px;
     font-size: 12px;

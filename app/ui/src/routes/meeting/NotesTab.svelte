@@ -15,6 +15,13 @@
   // of the note's text, so a reload of the meeting (a new `detail`) never overwrites it.
   let edits = $state<Record<number, string>>({});
   let list: HTMLElement | undefined = $state();
+  /** Saved a moment after the last key, as on the Live screen (#469), and when the field is left. */
+  const timers = new Map<number, ReturnType<typeof setTimeout>>();
+  function typed(id: number, text: string) {
+    edits[id] = text;
+    clearTimeout(timers.get(id));
+    timers.set(id, setTimeout(() => void save(id), 400));
+  }
   let newNote: HTMLTextAreaElement | undefined = $state();
 
   async function add(e: SubmitEvent) {
@@ -32,6 +39,8 @@
 
   /** Saves the user's text of note `id`, if it differs from the stored one. */
   async function save(id: number) {
+    clearTimeout(timers.get(id));
+    timers.delete(id);
     if (!(id in edits)) return;
     const text = edits[id];
     const n = detail.notes.find((x) => x.id === id);
@@ -95,15 +104,17 @@
 </script>
 
 <div class="wrap">
-  <p class="faint small intro"><Icon name="info" size={13} />{t('Vos notes sont fusionnées dans le compte rendu (section « Mes notes »). Les modifications sont enregistrées en quittant le champ.')}</p>
+  <p class="faint small intro"><Icon name="info" size={13} />{t('Vos notes orientent le compte rendu : il suit leurs titres et les reprend dans « Mes notes », avec le passage de la transcription auquel elles se rapportent. Les notes prises pendant un aparté n’y figurent pas. Chaque modification est enregistrée.')}</p>
   <ul class="notes" bind:this={list}>
     {#each detail.notes as n (n.id)}
       <li>
         <div class="meta">
           <span>{time(n.ts)}</span>
           {#if n.source === 'voice'}<span class="src" title={t('Dictée à Sténo')}><Icon name="mic" size={11} /></span>{/if}
+          {#if n.kind === 'mark'}<span class="src" title={t('Moment marqué')}><Icon name="clock" size={11} /></span>{/if}
+          {#if n.private}<span class="src" title={t('Notée pendant un aparté : exclue du compte rendu')}><Icon name="lock" size={11} /></span>{/if}
         </div>
-        <textarea class="note" rows="1" value={edits[n.id] ?? n.text} oninput={(e) => (edits[n.id] = e.currentTarget.value)} onblur={() => save(n.id)} use:grow aria-label={t('Note de {time}', { time: time(n.ts) })}></textarea>
+        <textarea class="note" rows="1" value={edits[n.id] ?? n.text} placeholder={n.kind === 'mark' ? t('Moment marqué — ajouter un libellé') : ''} oninput={(e) => typed(n.id, e.currentTarget.value)} onblur={() => save(n.id)} use:grow aria-label={n.kind === 'mark' ? t('Moment marqué à {time}', { time: time(n.ts) }) : t('Note de {time}', { time: time(n.ts) })}></textarea>
         <button class="btn ghost sm icon del" data-remove onclick={() => remove(n)} aria-label={t('Supprimer la note')} title={t('Supprimer')}><Icon name="trash" size={13} /></button>
       </li>
     {/each}

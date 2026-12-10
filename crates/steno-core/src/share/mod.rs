@@ -83,6 +83,10 @@ const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 /// whatever its script, written as JSON.
 const MAX_PROJECT_BYTES: u64 = 1024 * 1024;
 const MAX_SEGMENTS: usize = 200_000;
+/// Notes of a meeting.
+const MAX_SHARED_NOTES: usize = 5_000;
+/// Characters of a note.
+const MAX_NOTE_TEXT: usize = 20_000;
 /// Decisions, actions.
 const MAX_ITEMS: usize = 5_000;
 /// Speakers, participants.
@@ -146,9 +150,9 @@ pub struct SharedProject {
     pub template: ProjectTemplate,
 }
 
-/// `meetings/<share_id>.json`: what is shared of a meeting. Never its audio, notes, questions,
-/// drafts, context, documents, private sentences, echoes or participants' emails; its summary's
-/// references only with an https link.
+/// `meetings/<share_id>.json`: what is shared of a meeting. Never its audio, questions, drafts,
+/// context, documents, private sentences or notes, echoes or participants' emails; its notes only
+/// with its transcript; its summary's references only with an https link.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SharedMeeting {
     /// Random UUID that stays the same from one export of the meeting to the next.
@@ -179,6 +183,26 @@ pub struct SharedMeeting {
     /// Transcript (only when the manifest says so), private sentences and echoes left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "segments")]
     pub segments: Vec<SharedSegment>,
+    /// The sender's notes (only with the transcript), those typed during an aside left out. Absent
+    /// from files written before notes were shared: none then.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "shared_notes")]
+    pub notes: Vec<SharedNote>,
+}
+
+/// A line of the sender's notepad (`notes`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SharedNote {
+    /// When it was started (RFC 3339).
+    pub ts: String,
+    /// Seconds on the transcript's timeline (that of `SharedSegment::t0`), if written while listening.
+    #[serde(default)]
+    pub at_s: Option<f64>,
+    /// `text` or `mark` (anything else is read as `text`).
+    #[serde(default)]
+    pub kind: String,
+    /// Markdown as typed (a heading, a list item); may be empty for a `mark`.
+    #[serde(default)]
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -804,6 +828,7 @@ fn checked_meeting(m: SharedMeeting, now: jiff::Timestamp) -> Result<SharedMeeti
     count("speakers", m.speakers.len(), MAX_PEOPLE)?;
     count("participants", m.participants.len(), MAX_PEOPLE)?;
     count("segments", m.segments.len(), MAX_SEGMENTS)?;
+    count("notes", m.notes.len(), MAX_SHARED_NOTES)?;
     let summary = match m.summary {
         Some(s) => Some(SharedSummary {
             markdown: inbound::text::checked_block("summary", &s.markdown, Max::Bytes(MAX_SUMMARY_BYTES)).map_err(bad_field)?,
@@ -873,6 +898,18 @@ fn checked_meeting(m: SharedMeeting, now: jiff::Timestamp) -> Result<SharedMeeti
             text,
         });
     }
+    let mut notes = vec![];
+    for n in m.notes {
+        let text = inbound::text::checked_block("note", &n.text, Max::Chars(MAX_NOTE_TEXT)).map_err(bad_field)?;
+        let kind = if n.kind == crate::model::NOTE_MARK { crate::model::NOTE_MARK } else { crate::model::NOTE_TEXT };
+        if n.at_s.is_some_and(|t| !t.is_finite() || t < 0.0) {
+            return Err(invalid("horodatage invalide dans notes".into()));
+        }
+        if kind == crate::model::NOTE_TEXT && text.trim().is_empty() {
+            continue;
+        }
+        notes.push(SharedNote { ts: date(&n.ts, "notes")?, at_s: n.at_s, kind: kind.into(), text });
+    }
     let started = inbound::date::rfc3339("started_at", &m.started_at).map_err(bad_field)?;
     let ended = m.ended_at.as_deref().map(|t| inbound::date::rfc3339("ended_at", t)).transpose().map_err(bad_field)?;
     if let Some(end) = ended {
@@ -893,6 +930,7 @@ fn checked_meeting(m: SharedMeeting, now: jiff::Timestamp) -> Result<SharedMeeti
         speakers,
         participants,
         segments,
+        notes,
     })
 }
 
@@ -972,4 +1010,8 @@ fn people<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Vec<T>
 
 fn segments<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Vec<T>, D::Error> {
     bounded(d, MAX_SEGMENTS)
+}
+
+fn shared_notes<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Vec<T>, D::Error> {
+    bounded(d, MAX_SHARED_NOTES)
 }

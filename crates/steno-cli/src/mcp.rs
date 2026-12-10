@@ -218,6 +218,8 @@ pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
             detail.requests = db.replayable_requests(&id)?;
             detail.requests.retain(|r| r.origin != "hotkey");
             detail.decisions = public_decisions(detail.decisions, &db.confidential_meeting_ids()?);
+            // Notes typed during an aside stay the user's own.
+            detail.notes = db.public_notes(&id)?;
             let mut d = serde_json::to_value(detail)?;
             if let Some(m) = d.get_mut("meeting").and_then(|m| m.as_object_mut()) {
                 m.remove("agent_session_id");

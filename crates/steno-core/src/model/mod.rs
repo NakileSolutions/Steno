@@ -171,13 +171,51 @@ pub struct Speaker {
     pub display_name: Option<String>,
 }
 
+/// A line of the user's notepad (`notes`, issue #944): typed or dictated, while listening or after.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Note {
     pub id: i64,
     pub meeting_id: String,
+    /// When the note was started (RFC 3339).
     pub ts: String,
+    /// Markdown kept as typed: a `#` heading or a `-` list item keeps the user's outline.
     pub text: String,
+    /// `user` (typed), `voice` (dictated to Sténo), `shared` (from a `.steno` file).
     pub source: String,
+    /// Seconds on the transcript's timeline (the base of `Segment::t0`) when the note was started
+    /// while listening; `None` for a note added after the meeting. With `meeting_id`, it addresses
+    /// the moment: the sentences around it are read again from the transcript at that time, so the
+    /// link survives re-transcription.
+    #[serde(default)]
+    pub at_s: Option<f64>,
+    /// [`NOTE_TEXT`] or [`NOTE_MARK`].
+    #[serde(default = "note_kind_text")]
+    pub kind: String,
+    /// Typed during an aside: shown to the user only, never in the summary, the exports, a shared
+    /// file, the MCP server or what the agent reads.
+    #[serde(default)]
+    pub private: bool,
+}
+
+/// `Note::kind` of a line of text.
+pub const NOTE_TEXT: &str = "text";
+/// `Note::kind` of a "mark this moment" line: `at_s` is the point, the text an optional label.
+pub const NOTE_MARK: &str = "mark";
+
+fn note_kind_text() -> String {
+    NOTE_TEXT.into()
+}
+
+impl Note {
+    /// A "mark this moment" line.
+    pub fn is_mark(&self) -> bool {
+        self.kind == NOTE_MARK
+    }
+
+    /// Its time on the transcript as the transcript shows it (`12:34`, `1:02:03`), if it has one.
+    pub fn at_clock(&self) -> Option<String> {
+        self.at_s.map(|t| crate::prompts::clock(Some(t)))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

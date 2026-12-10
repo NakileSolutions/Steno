@@ -1433,6 +1433,7 @@ fn log_event(ev: &CoreEvent, lang: &str) -> std::io::Result<()> {
         | CoreEvent::SettingsChanged(_)
         | CoreEvent::LocalModel(_)
         | CoreEvent::RecordingImport(_)
+        | CoreEvent::Notes { .. }
         // No window here.
         | CoreEvent::StopPrompt => Ok(()),
     }

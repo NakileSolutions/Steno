@@ -114,6 +114,8 @@ impl Db {
                        WHERE segments_fts MATCH ?1 AND s.private = 0) \
                      OR m.id IN (SELECT r.meeting_id FROM reports_fts JOIN reports r ON r.rowid = reports_fts.rowid \
                        WHERE reports_fts MATCH ?1) \
+                     OR m.id IN (SELECT n.meeting_id FROM notes_fts JOIN notes n ON n.id = notes_fts.rowid \
+                       WHERE notes_fts MATCH ?1 AND n.private = 0) \
                      OR m.title LIKE '%' || ?2 || '%') ",
                 );
                 args.push(f.query.clone().unwrap_or_default().into());

@@ -522,6 +522,7 @@ pub fn run() {
             commands::delete_meetings,
             commands::rename_speaker,
             commands::add_note,
+            commands::mark_moment,
             commands::update_note,
             commands::delete_note,
             commands::regenerate_report,
