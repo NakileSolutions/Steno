@@ -51,14 +51,6 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 # Already in the tree (tokio, which, tempfile…): the Win32 calls std has no API for (the user's
-# PATH in the registry, whether a process still runs).
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Threading"] }
-
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
-[target.'cfg(windows)'.dependencies]
-# Already in the tree (tokio, which, tempfile…): the Win32 calls std has no API for (the user's
 # PATH in the registry, whether a process still runs, Job Objects for agent processes).
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_System_Threading"] }
 
