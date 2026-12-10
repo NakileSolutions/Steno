@@ -574,6 +574,9 @@ pub(crate) async fn agent_items(inner: &Inner, s: &Settings) -> Vec<DoctorItem> 
             continue;
         };
         v.push(agent_item(&name, a.display_name(), a.checked_version(), a.detect().await));
+        if cfg!(windows) && a.id() == "claude-code" && !v.iter().any(|i| i.name == crate::agents::GIT_BASH_ROW) {
+            v.push(crate::agents::git_bash_item(s.lang()));
+        }
     }
     if let Some(e) = unread {
         v.push(item(

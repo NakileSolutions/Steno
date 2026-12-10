@@ -44,19 +44,19 @@ fn shell_quote(s: &str) -> String {
 /// is refused: the policy (commands, paths, budget, MCP tools) would not be
 /// enforced.
 ///
-/// Claude Code lets a call go on when its hook fails, unless told otherwise: `|| exit 2` blocks
-/// when the executable is missing (an update replacing it) or crashes, and `onFailure: "block"`
-/// (v2.1.295) also when it times out. `disableAllHooks` keeps a user's or a repository's settings
-/// from switching the hook off.
+/// Claude Code lets a call go on when its hook fails, unless told otherwise: `onFailure: "block"`
+/// (v2.1.295) blocks it when the hook cannot start, crashes or times out, and the shell form adds
+/// `|| exit 2` for a missing executable (an update replacing it) on any version.
+/// `disableAllHooks` keeps a user's or a repository's settings from switching the hook off.
 pub(crate) fn run_settings(req: &RunRequest) -> Result<Value> {
+    run_settings_for(req, cfg!(windows))
+}
+
+/// [`run_settings`] with the hook in exec form or in shell form ([`hook_handler`]).
+fn run_settings_for(req: &RunRequest, exec_form: bool) -> Result<Value> {
     let Some(exe) = &req.hook_exe else {
         anyhow::bail!("crochet de politique indisponible : exécution de Claude Code refusée");
     };
-    let cmd = format!(
-        "{} policy-hook {} || exit 2",
-        shell_quote(&exe.display().to_string()),
-        shell_quote(&policy_file(&req.run_dir, &req.run_id).display().to_string())
-    );
     Ok(json!({
         "permissions": {
             "deny": ["Write", "Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "Task"],
@@ -65,11 +65,135 @@ pub(crate) fn run_settings(req: &RunRequest) -> Result<Value> {
         "hooks": {
             "PreToolUse": [{
                 "matcher": "*",
-                "hooks": [{ "type": "command", "command": cmd, "timeout": 30, "onFailure": "block" }],
+                "hooks": [hook_handler(exe, &policy_file(&req.run_dir, &req.run_id), exec_form)],
             }]
         },
     }))
 }
+
+/// The `PreToolUse` handler that runs `<exe> policy-hook <policy file>`.
+///
+/// - **Exec form** (Windows): `command` is the executable and `args` its arguments, started
+///   without a shell (Claude Code 2.1.139). Windows has no `sh`: Claude Code would run a shell
+///   form in Git Bash, or in PowerShell without it, and Windows PowerShell 5.1 cannot even parse
+///   `|| exit 2`. Only `onFailure` then blocks a hook that cannot start, so the run first checks
+///   that the installed Claude Code has it ([`check_exec_hook_support`]).
+/// - **Shell form** (macOS, Linux): `'<exe>' policy-hook '<file>' || exit 2`, run by `sh -c`.
+///   Exec form works there too, but the shell's `|| exit 2` also blocks a missing executable on a
+///   Claude Code older than `onFailure`, without a version check before each run.
+fn hook_handler(exe: &Path, policy: &Path, exec_form: bool) -> Value {
+    if exec_form {
+        return json!({
+            "type": "command",
+            "command": exe.display().to_string(),
+            "args": ["policy-hook", policy.display().to_string()],
+            "timeout": 30,
+            "onFailure": "block",
+        });
+    }
+    let cmd = format!("{} policy-hook {} || exit 2", shell_quote(&exe.display().to_string()), shell_quote(&policy.display().to_string()));
+    json!({ "type": "command", "command": cmd, "timeout": 30, "onFailure": "block" })
+}
+
+/// Oldest Claude Code that starts an exec-form hook (`args`, 2.1.139) and blocks the call when
+/// that hook cannot start (`onFailure`, 2.1.295).
+const EXEC_HOOK_MIN_VERSION: (u64, u64, u64) = (2, 1, 295);
+
+/// Refuses a Claude Code whose `--version` answer (`version`) is older than
+/// [`EXEC_HOOK_MIN_VERSION`], or unreadable: it would ignore `args` or `onFailure`, and a hook
+/// that cannot start would let every call through.
+fn check_exec_hook_support(version: Option<&str>) -> Result<()> {
+    let (major, minor, patch) = EXEC_HOOK_MIN_VERSION;
+    match version.and_then(semver) {
+        Some(v) if v >= EXEC_HOOK_MIN_VERSION => Ok(()),
+        Some((a, b, c)) => anyhow::bail!(
+            "Claude Code {a}.{b}.{c} est trop ancien pour appliquer la politique de Sténo sous Windows : installez la version {major}.{minor}.{patch} ou plus récente"
+        ),
+        None => anyhow::bail!(
+            "version de Claude Code illisible : sous Windows, Sténo a besoin de la version {major}.{minor}.{patch} ou plus récente pour appliquer sa politique"
+        ),
+    }
+}
+
+/// `(major, minor, patch)` of the first `X.Y.Z` word of a `--version` answer
+/// (`2.1.332 (Claude Code)`).
+fn semver(version: &str) -> Option<(u64, u64, u64)> {
+    version.split_whitespace().find_map(|word| {
+        let mut parts = word.trim_start_matches('v').splitn(3, '.');
+        let major = parts.next()?.parse().ok()?;
+        let minor = parts.next()?.parse().ok()?;
+        let patch = parts.next()?.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+        Some((major, minor, patch))
+    })
+}
+
+/// Where Claude Code finds Git Bash on Windows, which runs its `Bash` tool.
+#[derive(Debug, PartialEq)]
+pub(crate) enum GitBash {
+    Found(PathBuf),
+    /// `CLAUDE_CODE_GIT_BASH_PATH` names a file that does not exist: Claude Code ignores it.
+    BadOverride(PathBuf),
+    Missing,
+}
+
+/// [`GitBash`] on this machine: `CLAUDE_CODE_GIT_BASH_PATH`, else `bin\bash.exe` of the Git for
+/// Windows that `git` comes from, else of its usual install folders.
+pub(crate) fn git_bash() -> GitBash {
+    let env_dir = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let roots: Vec<PathBuf> = [env_dir("ProgramFiles"), env_dir("ProgramW6432"), env_dir("LOCALAPPDATA").map(|d| d.join("Programs"))]
+        .into_iter()
+        .flatten()
+        .map(|d| d.join("Git"))
+        .collect();
+    git_bash_in(env_dir("CLAUDE_CODE_GIT_BASH_PATH"), crate::paths::resolve_program("git").ok(), &roots, |p| p.is_file())
+}
+
+fn git_bash_in(over: Option<PathBuf>, git: Option<PathBuf>, roots: &[PathBuf], exists: impl Fn(&Path) -> bool) -> GitBash {
+    if let Some(p) = over {
+        return if exists(&p) { GitBash::Found(p) } else { GitBash::BadOverride(p) };
+    }
+    // `git.exe` is in `<root>\cmd`, `<root>\bin` or `<root>\mingw64\bin`.
+    let from_git: Vec<PathBuf> = git.iter().flat_map(|g| g.ancestors().skip(2).take(2)).map(Path::to_path_buf).collect();
+    from_git
+        .into_iter()
+        .chain(roots.iter().cloned())
+        .map(|root| root.join("bin").join("bash.exe"))
+        .find(|p| exists(p))
+        .map_or(GitBash::Missing, GitBash::Found)
+}
+
+/// `steno doctor` row for Git Bash (Windows): without it, Claude Code has no shell to search
+/// with, since Sténo turns its PowerShell tool off.
+pub(crate) fn git_bash_item(lang: &str) -> crate::doctor::DoctorItem {
+    let tr = |fr: &str, en: &str| crate::i18n::tr(lang, fr, en);
+    let fix = tr(
+        "Installer Git for Windows, ou indiquer le chemin de bash.exe dans la variable CLAUDE_CODE_GIT_BASH_PATH, puis relancer Sténo.",
+        "Install Git for Windows, or set the CLAUDE_CODE_GIT_BASH_PATH variable to the path of bash.exe, then restart Sténo.",
+    );
+    let (status, message, fix) = match git_bash() {
+        GitBash::Found(p) => ("ok", format!("Git Bash — {}", p.display()), None),
+        GitBash::BadOverride(p) => (
+            "warn",
+            tr(
+                &format!("CLAUDE_CODE_GIT_BASH_PATH désigne {}, introuvable : Claude Code l'ignore", p.display()),
+                &format!("CLAUDE_CODE_GIT_BASH_PATH names {}, which does not exist: Claude Code ignores it", p.display()),
+            ),
+            Some(fix),
+        ),
+        GitBash::Missing => (
+            "warn",
+            tr(
+                "Git Bash introuvable : Claude Code ne pourra pas lancer de commande de recherche (rg, git log) ; ses outils Read, Grep et Glob restent disponibles",
+                "Git Bash not found: Claude Code cannot run search commands (rg, git log); its Read, Grep and Glob tools still work",
+            ),
+            Some(fix),
+        ),
+    };
+    crate::doctor::DoctorItem { name: GIT_BASH_ROW.into(), status: status.into(), message, fix }
+}
+
+/// Name of the [`git_bash_item`] row (once per report, however many uses Claude Code has).
+pub(crate) const GIT_BASH_ROW: &str = "Git Bash (Claude Code)";
 
 /// Arguments de la ligne de commande pour une exécution.
 pub(crate) fn build_args(req: &RunRequest, settings_path: &Path, policy: &ReadOnlyPolicy) -> Vec<String> {
@@ -364,8 +488,15 @@ impl AgentAdapter for ClaudeCode {
         let settings_path = req.run_dir.join(".steno").join(format!("settings-{}.json", req.run_id));
         crate::paths::write_private(&settings_path, &serde_json::to_vec_pretty(&settings)?)?;
         let args = build_args(&req, &settings_path, &policy);
+        if cfg!(windows) {
+            check_exec_hook_support(detect_binary(BIN).await.version.as_deref())?;
+        }
         let mut cmd = crate::paths::async_command(bin);
         cmd.args(&args).current_dir(&req.run_dir);
+        // No PowerShell tool (on by default on Windows for some sign-ins): it is outside the
+        // `--tools` allowlist anyway, so this only makes the refusal explicit. Set on every
+        // system: a user's `CLAUDE_CODE_USE_POWERSHELL_TOOL=1` turns it on elsewhere too.
+        cmd.env("CLAUDE_CODE_USE_POWERSHELL_TOOL", "0");
         strip_env(&mut cmd, req.allow_api_key, self.api_keys());
         let mut parser = StreamParser::default();
         let ev = events.clone();
@@ -431,7 +562,7 @@ mod tests {
         let a = build_args(&req(ToolAccess::None), Path::new("/tmp/s.json"), &p);
         assert!(a.windows(2).any(|w| w[0] == "--tools" && w[1].is_empty()));
         assert!(a.contains(&"--strict-mcp-config".to_string()));
-        let st = run_settings(&r).unwrap();
+        let st = run_settings_for(&r, false).unwrap();
         assert!(st["hooks"]["PreToolUse"][0]["hooks"][0]["command"].as_str().unwrap().contains("policy-hook"));
     }
 
@@ -440,15 +571,115 @@ mod tests {
     fn a_failing_hook_blocks_the_call() {
         let mut r = req(ToolAccess::ReadOnly { connectors: vec![] });
         r.hook_exe = Some(PathBuf::from("/nowhere/steno's app/steno"));
-        let st = run_settings(&r).unwrap();
-        assert_eq!(st["disableAllHooks"], false);
+        for exec_form in [false, true] {
+            let st = run_settings_for(&r, exec_form).unwrap();
+            assert_eq!(st["disableAllHooks"], false);
+            assert_eq!(st["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"], "block", "exec form: {exec_form}");
+        }
+        let st = run_settings_for(&r, false).unwrap();
         let hook = &st["hooks"]["PreToolUse"][0]["hooks"][0];
-        assert_eq!(hook["onFailure"], "block");
+        assert!(hook.get("args").is_none());
         // The executable is gone: the shell's 127 would let the call go on.
         #[cfg(unix)]
         {
             let status = std::process::Command::new("/bin/sh").args(["-c", hook["command"].as_str().unwrap()]).status().unwrap();
             assert_eq!(status.code(), Some(2));
+        }
+    }
+
+    /// Windows: no shell between Claude Code and the hook, the policy file one argument whatever
+    /// its characters; elsewhere the shell form.
+    #[test]
+    fn exec_form_on_windows_shell_form_elsewhere() {
+        let mut r = req(ToolAccess::ReadOnly { connectors: vec![] });
+        r.hook_exe = Some(PathBuf::from(r"C:\Program Files\Steno's app\steno.exe"));
+        r.run_dir = PathBuf::from(r"C:\Users\ada\AppData\Local\Steno\runs\m 1");
+        let st = run_settings_for(&r, true).unwrap();
+        let hook = &st["hooks"]["PreToolUse"][0]["hooks"][0];
+        assert_eq!(hook["type"], "command");
+        assert_eq!(hook["command"], r"C:\Program Files\Steno's app\steno.exe", "the executable alone, unquoted");
+        let file = policy_file(&r.run_dir, &r.run_id).display().to_string();
+        assert_eq!(hook["args"], json!(["policy-hook", file]));
+        assert!(hook.get("shell").is_none());
+        assert_eq!(hook["timeout"], 30);
+
+        let current = run_settings(&r).unwrap();
+        let has_args = current["hooks"]["PreToolUse"][0]["hooks"][0].get("args").is_some();
+        assert_eq!(has_args, cfg!(windows));
+    }
+
+    /// The exec form, started as Claude Code starts it (no shell): the executable gets exactly
+    /// the two arguments, a space or a quote in a path included.
+    #[cfg(unix)]
+    #[test]
+    fn exec_form_hook_gets_its_arguments_unchanged() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let exe = d.path().join("Steno's app").join("steno");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        let log = d.path().join("args.log");
+        std::fs::write(&exe, format!("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{}'\nexit 2\n", log.display()))
+            .unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut r = req(ToolAccess::ReadOnly { connectors: vec![] });
+        r.hook_exe = Some(exe);
+        r.run_dir = d.path().join("run $HOME; m 1");
+        let st = run_settings_for(&r, true).unwrap();
+        let hook = &st["hooks"]["PreToolUse"][0]["hooks"][0];
+        let args: Vec<&str> = hook["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
+        let status = std::process::Command::new(hook["command"].as_str().unwrap()).args(&args).status().unwrap();
+        assert_eq!(status.code(), Some(2), "the hook's own answer");
+        let file = policy_file(&r.run_dir, &r.run_id).display().to_string();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), format!("policy-hook\n{file}\n"));
+    }
+
+    /// Windows runs need a Claude Code that knows `args` and `onFailure`.
+    #[test]
+    fn exec_form_needs_a_recent_claude_code() {
+        assert!(check_exec_hook_support(Some("2.1.295 (Claude Code)")).is_ok());
+        assert!(check_exec_hook_support(Some("2.1.332 (Claude Code)")).is_ok());
+        assert!(check_exec_hook_support(Some("2.2.0")).is_ok());
+        assert!(check_exec_hook_support(Some("3.0.1")).is_ok());
+        let old = check_exec_hook_support(Some("2.1.294 (Claude Code)")).unwrap_err().to_string();
+        assert!(old.starts_with("Claude Code 2.1.294 est trop ancien"), "{old}");
+        assert!(old.contains("2.1.295"), "{old}");
+        assert_eq!(
+            crate::i18n_messages::localize("en", &old),
+            "Claude Code 2.1.294 is too old to enforce Sténo's policy on Windows: install version 2.1.295 or later"
+        );
+        assert!(check_exec_hook_support(Some("2.0.99")).is_err());
+        for unreadable in [None, Some(""), Some("Claude Code"), Some("2.1")] {
+            let e = check_exec_hook_support(unreadable).unwrap_err().to_string();
+            assert!(crate::i18n_messages::localize("en", &e).starts_with("unreadable Claude Code version"), "{unreadable:?}: {e}");
+        }
+        assert_eq!(semver("v2.1.300-beta.1"), Some((2, 1, 300)));
+    }
+
+    /// Git Bash as Claude Code looks it up: the override first, then next to `git`, then the
+    /// usual folders.
+    #[test]
+    fn git_bash_lookup() {
+        let on_disk = |files: &'static [&'static str]| move |p: &Path| files.iter().any(|f| Path::new(f) == p);
+        let root = PathBuf::from("/pf/Git");
+        let bash = root.join("bin").join("bash.exe");
+        let roots = [PathBuf::from("/other/Git"), root.clone()];
+        assert_eq!(git_bash_in(None, None, &roots, on_disk(&["/pf/Git/bin/bash.exe"])), GitBash::Found(bash.clone()));
+        assert_eq!(git_bash_in(None, None, &roots[..1], on_disk(&["/pf/Git/bin/bash.exe"])), GitBash::Missing);
+        // Next to `git`, wherever Git for Windows is: `cmd\git.exe` or `mingw64\bin\git.exe`.
+        for git in ["/opt/Git/cmd/git.exe", "/opt/Git/mingw64/bin/git.exe", "/opt/Git/bin/git.exe"] {
+            let found = git_bash_in(None, Some(PathBuf::from(git)), &[], on_disk(&["/opt/Git/bin/bash.exe"]));
+            assert_eq!(found, GitBash::Found(PathBuf::from("/opt/Git/bin/bash.exe")), "{git}");
+        }
+        // The override wins, and one that names nothing is reported, not replaced.
+        let over = PathBuf::from("/tools/bash.exe");
+        assert_eq!(git_bash_in(Some(over.clone()), None, &roots, on_disk(&["/tools/bash.exe"])), GitBash::Found(over.clone()));
+        assert_eq!(git_bash_in(Some(over.clone()), None, &roots, on_disk(&["/pf/Git/bin/bash.exe"])), GitBash::BadOverride(over));
+        // The doctor's row, in both languages.
+        for lang in ["fr", "en"] {
+            let row = git_bash_item(lang);
+            assert_eq!(row.name, GIT_BASH_ROW);
+            assert!(["ok", "warn"].contains(&row.status.as_str()), "{row:?}");
+            assert_eq!(row.fix.is_some(), row.status == "warn");
         }
     }
 

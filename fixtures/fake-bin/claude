@@ -72,12 +72,22 @@ def tool(name, inp):
         return False
     for h in settings.get("hooks", {}).get("PreToolUse", []):
         for hk in h.get("hooks", []):
-            r = subprocess.run(hk["command"], shell=True, input=json.dumps(
-                {"hook_event_name": "PreToolUse", "tool_name": name, "tool_input": inp, "cwd": os.getcwd()}),
-                capture_output=True, text=True)
-            if r.returncode == 2:
+            # Exec form (`args`, Windows) without a shell, as Claude Code does; shell form otherwise.
+            if "args" in hk:
+                cmd, shell = [hk["command"], *hk["args"]], False
+            else:
+                cmd, shell = hk["command"], True
+            try:
+                r = subprocess.run(cmd, shell=shell, input=json.dumps(
+                    {"hook_event_name": "PreToolUse", "tool_name": name, "tool_input": inp, "cwd": os.getcwd()}),
+                    capture_output=True, text=True)
+                code, err = r.returncode, r.stderr.strip()
+            except OSError as e:
+                code, err = None, f"hook could not start: {e}"
+            # Exit 2 blocks; with `onFailure: "block"`, so does any other failure.
+            if code == 2 or (code != 0 and hk.get("onFailure") == "block"):
                 out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tid,
-                     "is_error": True, "content": r.stderr.strip()}]}})
+                     "is_error": True, "content": err}]}})
                 return False
     out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tid, "content": "ok"}]}})
     return True

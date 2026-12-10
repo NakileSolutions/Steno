@@ -283,7 +283,11 @@ refused (fail closed), with one real hole to close before shipping: an NTFS alte
 (`key.pem::$DATA`) would slip past an exclusion such as `*.pem`. The Windows path layer (drive
 letters, `\\?\` and MSYS paths, UNC and device names, case-insensitive roots, `:` refused after the
 drive) is the biggest item of this area. Done in #966: `policy/winpath.rs` and `docs/adapters.md`; its
-tests still have to run on a Windows CI job.
+tests still have to run on a Windows CI job. Done in #967: the hook in exec form on Windows (Claude
+Code 2.1.295 or later required), `CLAUDE_CODE_USE_POWERSHELL_TOOL=0`, the Git Bash check in
+`steno doctor`, and Codex off on Windows (`docs/adapters.md` gives each CLI's Windows status).
+Still to do: Windows fake CLIs so the acceptance tests run on Windows, and `steno doctor --live` on a
+real Windows machine for each CLI.
 
 ### Installer, signing and updates
 

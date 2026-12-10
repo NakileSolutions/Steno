@@ -1465,8 +1465,8 @@ fn init_asks_again_for_an_unknown_correlation_mode() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// A data folder of its own for a long-running command stopped by a signal.
-#[cfg(unix)]
+/// A data folder of its own, for a long-running command stopped by a signal or a test that sets
+/// its own settings.
 fn fresh_home(name: &str) -> PathBuf {
     let h = std::env::temp_dir().join(format!("steno-cli-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&h);

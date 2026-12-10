@@ -27,6 +27,21 @@ sync when a new version is checked. Adapters without a checked version are not c
   refuses the arguments `cmd.exe` could misread and Sténo says to install the native CLI. Each
   agent runs in a Job Object that kills it and its descendants on timeout, cancellation or at
   the end of the run (Unix: its process group).
+- **Windows status per CLI** (#967; nothing has run yet on a real Windows machine, see
+  `docs/spikes.md`, S6):
+
+  | Adapter | On Windows |
+  |---|---|
+  | `claude-code` | runs (status unchanged): hook in exec form, Claude Code 2.1.295 or later required, PowerShell tool off, Git Bash reported by `steno doctor` (see below) |
+  | `codex` | **off**: reported not installed, runs refused (see below) |
+  | `gemini`, `opencode` | experimental, as elsewhere, until a live refusal test (`steno doctor --live`) on Windows |
+  | `antigravity`, `grok` | experimental, as elsewhere; not studied for Windows |
+  | `custom` | **off** (no `sh`) |
+  | `local` | as elsewhere |
+
+  The acceptance tests that use the fake CLIs (`crates/steno-cli/tests/acceptance.rs`) compile on
+  Windows but are ignored there: `fixtures/fake-bin` holds Python scripts that Windows cannot
+  start without an `.exe` or a `.cmd` wrapper.
 
 - One **run folder per meeting** (`runs/<meeting>/` in the data folder:
   `~/Library/Application Support/Steno/` on macOS, `~/.local/share/Steno/` on Linux,
@@ -132,10 +147,26 @@ error of the hook, panic included, exits with 2, and so does a hook that has not
 Claude Code lets a call go on when its hook fails, unless told otherwise
 ([hooks reference](https://code.claude.com/docs/en/hooks)). So that a missing executable (an
 update replacing it during a run), a crash or a timeout never lets a call through, the run's
-settings give the command with `|| exit 2` and `"onFailure": "block"` (Claude Code 2.1.295 and
-later), and `"disableAllHooks": false`, which takes precedence over user and repository
-settings. Where managed settings keep the hook from running at all, commands and connector
-tools stay refused for lack of an approval.
+settings give the hook `"onFailure": "block"` (Claude Code 2.1.295 and later), and
+`"disableAllHooks": false`, which takes precedence over user and repository settings. Where
+managed settings keep the hook from running at all, commands and connector tools stay refused
+for lack of an approval. The command itself takes one of two forms:
+
+- **macOS and Linux, shell form**: `'<steno>' policy-hook '<policy file>' || exit 2`, run by
+  `sh -c`. The `|| exit 2` blocks a missing executable even on a Claude Code older than
+  `onFailure`.
+- **Windows, exec form**: `"command": "<steno.exe>", "args": ["policy-hook", "<policy file>"]`
+  (Claude Code 2.1.139 and later), started without a shell. A shell form would run in Git Bash,
+  or in PowerShell when Git Bash is missing, and Windows PowerShell 5.1 cannot parse `|| exit 2`.
+  Only `onFailure` then blocks a hook that cannot start, so before each run on Windows Sténo
+  reads `claude --version` and refuses a version older than 2.1.295, or one it cannot read.
+
+Every run gets `CLAUDE_CODE_USE_POWERSHELL_TOOL=0`: the PowerShell tool (on by default on
+Windows for some sign-ins, opt-in elsewhere) is not in the `--tools` allowlist anyway, so this
+only makes the refusal explicit. On Windows Claude Code runs its `Bash` tool in Git Bash
+(`CLAUDE_CODE_GIT_BASH_PATH`, else next to `git`, else the usual install folders): without it,
+the agent can still search with `Read`, `Grep` and `Glob` but runs no command, and
+`steno doctor` warns (row "Git Bash (Claude Code)").
 
 A word the shell would expand (`*`, `?` or `[` outside quotes) is expanded by the hook first,
 as widely as any shell would (hidden names, any case, `**` both through every folder and as a
@@ -271,6 +302,18 @@ codex exec [resume <thread>] --json --skip-git-repo-check --sandbox read-only
   `read-only`).
 - MCP: no deny list by pattern → **connectors cannot be enabled**; `-c mcp_servers={}` should
   neutralize the configured servers: **TO CHECK (S3)**.
+- **Off on Windows** (reported not installed, runs refused, reason in both languages). Codex
+  has three Windows sandboxes: MXC and elevated block the shell's network access, while the
+  unelevated one, used when the elevated setup (an administrator's approval) was not done, only
+  sets offline environment controls: "weaker network isolation" in
+  [OpenAI's docs](https://learn.chatgpt.com/docs/windows/windows-sandbox.md), so a shell command
+  could reach the network with the user's credentials. Sténo cannot yet require a strong one:
+  `-c windows.sandbox="mxc"` is documented to fail when MXC is unavailable (Windows 11 24H2 and
+  later), but neither that with `codex exec` nor what a forced `elevated` does without its setup
+  (fail or fall back) has been checked against a real `codex` on Windows. To turn Codex on there:
+  pass the setting that forces a strong sandbox, check with `steno doctor --live` and a shell
+  command reaching the network that it fails closed when that sandbox is unavailable, then remove
+  `UNAVAILABLE_ON_WINDOWS` in `crates/steno-core/src/agents/codex.rs`.
 - JSONL output: `thread.started` (resume id), `item.completed`
   (`agent_message`, `command_execution`, `mcp_tool_call`), `turn.failed`; the former format
   `{"msg": …}` is read too. The final answer comes from `--output-last-message`.

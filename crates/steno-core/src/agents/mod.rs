@@ -28,7 +28,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) use antigravity::Antigravity;
-pub(crate) use claude_code::ClaudeCode;
+pub(crate) use claude_code::{ClaudeCode, GIT_BASH_ROW, git_bash_item};
 pub(crate) use codex::Codex;
 pub(crate) use custom::Custom;
 pub(crate) use error::AgentError;

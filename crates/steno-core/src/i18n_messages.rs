@@ -407,6 +407,18 @@ static TABLE: &[(&str, &str)] = &[
         "the custom command is not available on Windows (it runs through sh -c): choose another agent in Settings → AI agent",
     ),
     (
+        "Codex est désactivé sous Windows : son bac à sable sans élévation ne bloque pas l'accès au réseau, et Sténo ne sait pas encore vérifier que le bac à sable MXC ou élevé est utilisé ; choisissez un autre agent dans Réglages → Agent IA",
+        "Codex is turned off on Windows: its unelevated sandbox does not block network access, and Sténo cannot check yet that the MXC or elevated sandbox is used; choose another agent in Settings → AI agent",
+    ),
+    (
+        "Claude Code {} est trop ancien pour appliquer la politique de Sténo sous Windows : installez la version {} ou plus récente",
+        "Claude Code {} is too old to enforce Sténo's policy on Windows: install version {} or later",
+    ),
+    (
+        "version de Claude Code illisible : sous Windows, Sténo a besoin de la version {} ou plus récente pour appliquer sa politique",
+        "unreadable Claude Code version: on Windows, Sténo needs version {} or later to enforce its policy",
+    ),
+    (
         "« {} » est un script .cmd ou .bat (installé par npm) : Windows ne peut pas lui passer les arguments de Sténo sans risque ; installez la version native (.exe) de ce CLI",
         "“{}” is a .cmd or .bat script (installed by npm): Windows cannot pass Sténo's arguments to it safely; install the native (.exe) version of this CLI",
     ),

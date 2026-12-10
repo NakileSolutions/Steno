@@ -86,6 +86,7 @@ impl AgentAdapter for Gemini {
         "Gemini CLI"
     }
     fn support(&self) -> Support {
+        // On every system; on Windows also until a live refusal test there (#967).
         Support::Experimental
     }
     async fn detect(&self) -> Detection {

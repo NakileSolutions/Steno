@@ -242,7 +242,12 @@ fn local_summary_meets_the_threshold() {
         std::fs::create_dir_all(home.join("models/llm")).unwrap();
         for e in std::fs::read_dir(&models).unwrap().flatten() {
             if e.path().extension().is_some_and(|x| x == "gguf") {
-                std::os::unix::fs::symlink(e.path(), home.join("models/llm").join(e.file_name())).unwrap();
+                let link = home.join("models/llm").join(e.file_name());
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(e.path(), link).unwrap();
+                // Windows: a symbolic link needs a privilege; a hard link, else a copy (another drive).
+                #[cfg(not(unix))]
+                std::fs::hard_link(e.path(), &link).or_else(|_| std::fs::copy(e.path(), &link).map(drop)).unwrap();
             }
         }
         let inherited = std::env::var_os("PATH").unwrap_or_default();

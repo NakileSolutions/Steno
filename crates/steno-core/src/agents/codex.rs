@@ -26,6 +26,12 @@ fn check_outcome(out: &ProcOutput, parser: &JsonlParser) -> Result<()> {
 const BIN: &str = "codex";
 const API_KEY_ENV: &[&str] = &["OPENAI_API_KEY", "CODEX_API_KEY"];
 
+/// Why Codex is off on Windows (`docs/adapters.md`, `codex`): its read-only sandbox only keeps
+/// the shell off the network in the MXC or elevated implementation; the unelevated one, which
+/// Codex falls back to, has weaker network isolation, so a shell command could reach the network
+/// with the user's credentials. Sténo has no tested way yet to require one of the strong ones.
+const UNAVAILABLE_ON_WINDOWS: &str = "Codex est désactivé sous Windows : son bac à sable sans élévation ne bloque pas l'accès au réseau, et Sténo ne sait pas encore vérifier que le bac à sable MXC ou élevé est utilisé ; choisissez un autre agent dans Réglages → Agent IA";
+
 #[derive(Default)]
 pub(crate) struct Codex;
 
@@ -231,6 +237,9 @@ impl AgentAdapter for Codex {
         Support::Experimental
     }
     async fn detect(&self) -> Detection {
+        if cfg!(windows) {
+            return Detection { installed: false, error: Some(UNAVAILABLE_ON_WINDOWS.into()), ..Default::default() };
+        }
         detect_binary(BIN).await
     }
     fn api_keys(&self) -> ApiKeys {
@@ -267,6 +276,9 @@ impl AgentAdapter for Codex {
         Ok(())
     }
     async fn run(&self, req: RunRequest, events: mpsc::Sender<AgentEvent>, cancel: CancellationToken) -> Result<RunResult> {
+        if cfg!(windows) {
+            anyhow::bail!(UNAVAILABLE_ON_WINDOWS);
+        }
         if matches!(&req.tools, ToolAccess::ReadOnly { connectors } if !connectors.is_empty()) {
             anyhow::bail!("Codex ne sait pas bloquer les outils MCP en écriture : connecteurs refusés");
         }
@@ -393,6 +405,21 @@ mod tests {
         assert_eq!(Codex.support(), Support::Experimental);
     }
 
+    /// Its unelevated Windows sandbox does not keep the shell off the network: off on Windows
+    /// (detection and runs), with the reason in both languages.
+    #[tokio::test]
+    async fn codex_is_off_on_windows() {
+        // Elsewhere, detection runs a real `codex --version` when one is installed.
+        if cfg!(windows) {
+            let det = Codex.detect().await;
+            assert!(!det.installed && det.error.as_deref() == Some(UNAVAILABLE_ON_WINDOWS), "{det:?}");
+            let err = Codex.run(request(), mpsc::channel(1).0, CancellationToken::new()).await.unwrap_err();
+            assert_eq!(err.to_string(), UNAVAILABLE_ON_WINDOWS);
+        }
+        let en = crate::i18n_messages::localize("en", UNAVAILABLE_ON_WINDOWS);
+        assert!(en.starts_with("Codex is turned off on Windows"), "{en}");
+    }
+
     #[test]
     fn modeles_de_la_config() {
         let d = tempfile::tempdir().unwrap();
@@ -418,9 +445,8 @@ mod tests {
         assert_eq!(p.tools.len(), 1);
     }
 
-    #[test]
-    fn arguments_reprise() {
-        let r = RunRequest {
+    fn request() -> RunRequest {
+        RunRequest {
             run_dir: PathBuf::from("/tmp/r"),
             prompt: String::new(),
             model: None,
@@ -436,7 +462,12 @@ mod tests {
             hook_exe: None,
             skills: false,
             json_schema: None,
-        };
+        }
+    }
+
+    #[test]
+    fn arguments_reprise() {
+        let r = request();
         let a = build_args(&r, Path::new("/tmp/l"));
         assert_eq!(&a[..3], &["exec", "resume", "th-1"]);
         assert!(a.contains(&"read-only".to_string()));
