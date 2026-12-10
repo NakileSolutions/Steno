@@ -5,18 +5,22 @@
 //! Une seule boucle (thread principal) traite dans l'ordre : lignes de stdin, événements du
 //! serveur son, événements du moniteur d'appels, minuterie. Les travaux longs (test du mot
 //! d'appel, diarisation, retranscription, calendrier) partent dans des threads.
+//!
+//! The end of a session, the wake word test's transcription, diarization, retranscription and
+//! recording import do not depend on the system: they are in `steno_audio_common::jobs`.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, select, unbounded};
 
 use crate::calls::{CallMonitor, CallSnapshot, MonitorEvent};
-use crate::capture::{Session, SessionConfig, SessionOutput, TapTargets};
+use crate::capture::{Session, SessionConfig, TapTargets};
 use crate::pulse::{DeviceSnapshot, Pulse, PulseEvent, RecordSource};
 use steno_audio_common::calls::resolve_capture;
+use steno_audio_common::jobs::{self, FileJobs, StopSignal};
 use steno_audio_common::log;
 use steno_audio_common::models::{self, SpeechModels};
 use steno_audio_common::protocol::{self, Command, Outgoing, PermissionsSnapshot, StartOptions, selection_label};
@@ -29,12 +33,6 @@ const TICK: Duration = Duration::from_millis(200);
 /// Timer step otherwise: only to notice a SIGTERM / SIGINT (its handler can only set
 /// [`SHUTDOWN`]), so an idle sidecar wakes up once a second instead of five times.
 const IDLE_TICK: Duration = Duration::from_secs(1);
-/// Longest `stop` waits for the session to drain before answering `stopped`: the core waits 5 s,
-/// then replaces this process, and the audio not yet written would be lost with it.
-const STOP_ANSWER_WITHIN: Duration = Duration::from_millis(4_500);
-/// Sent before `stopped` when the session is still draining at [`STOP_ANSWER_WITHIN`].
-const STILL_DRAINING: &str =
-    "La fin de la réunion était encore en cours de traitement à l'arrêt : ses dernières phrases peuvent manquer à la transcription.";
 
 /// Pure decision (tested): how long until the next timer step.
 fn tick_interval(session: bool, devices_due: bool) -> Duration {
@@ -54,29 +52,6 @@ fn calendar_worker() -> Sender<CalendarRange> {
         }
     });
     tx
-}
-
-/// Fin d'un arrêt de capture (les WAV ne sont complets qu'à ce moment).
-#[derive(Default)]
-struct StopSignal {
-    done: Mutex<bool>,
-    cv: Condvar,
-    /// The stopping session's output, closed when `stopped` cannot wait for it.
-    output: SessionOutput,
-}
-
-impl StopSignal {
-    fn set(&self) {
-        *self.done.lock().unwrap_or_else(|e| e.into_inner()) = true;
-        self.cv.notify_all();
-    }
-    fn wait(&self, timeout: Option<Duration>) -> bool {
-        let g = self.done.lock().unwrap_or_else(|e| e.into_inner());
-        match timeout {
-            Some(t) => *self.cv.wait_timeout_while(g, t, |d| !*d).unwrap_or_else(|e| e.into_inner()).0,
-            None => *self.cv.wait_while(g, |d| !*d).unwrap_or_else(|e| e.into_inner()),
-        }
-    }
 }
 
 pub(crate) struct Controller {
@@ -100,8 +75,8 @@ pub(crate) struct Controller {
     x11_reachable: bool,
     shutting_down: bool,
     calendar_jobs: Sender<CalendarRange>,
-    /// The `transcribe_file` in progress (one at a time): its request id and cancellation flag.
-    file_job: Arc<Mutex<Option<(String, steno_audio_common::media::Cancel)>>>,
+    /// The `transcribe_file` in progress (one at a time).
+    file_jobs: FileJobs,
 }
 
 impl Controller {
@@ -129,7 +104,7 @@ impl Controller {
             x11_reachable: false,
             shutting_down: false,
             calendar_jobs: calendar_worker(),
-            file_job: Arc::default(),
+            file_jobs: FileJobs::default(),
         }
     }
 
@@ -373,28 +348,14 @@ impl Controller {
             Command::WakeTest { seconds } => self.wake_test(seconds),
             Command::Diarize { meeting_id, audio_dir, file } => {
                 let pending = self.pending_stop.clone();
-                std::thread::spawn(move || diarize(pending, meeting_id, PathBuf::from(audio_dir), file));
+                std::thread::spawn(move || jobs::diarize(pending, meeting_id, PathBuf::from(audio_dir), file));
             }
             Command::Retranscribe { meeting_id, audio_dir, language, vocabulary, items } => {
                 let pending = self.pending_stop.clone();
-                std::thread::spawn(move || retranscribe(pending, meeting_id, PathBuf::from(audio_dir), language, vocabulary, items));
+                std::thread::spawn(move || jobs::retranscribe(pending, meeting_id, PathBuf::from(audio_dir), language, vocabulary, items));
             }
-            Command::TranscribeFile(request) => self.transcribe_file(request),
-            Command::CancelFile { request_id } => {
-                let job = self.file_job.lock().unwrap_or_else(|e| e.into_inner());
-                match job.as_ref() {
-                    Some((id, cancel)) if *id == request_id => {
-                        log::info(&format!("transcribe_file {request_id}: cancelling"));
-                        cancel.cancel();
-                    }
-                    // Nothing runs under that id: the core gets its answer at once.
-                    _ => log::send(&Outgoing::Error {
-                        code: ErrorCode::FileCancelled,
-                        message: "Transcription du fichier annulée.".into(),
-                        recoverable: true,
-                    }),
-                }
-            }
+            Command::TranscribeFile(request) => self.file_jobs.start(request, &self.models, &self.session_active),
+            Command::CancelFile { request_id } => self.file_jobs.cancel(&request_id),
             Command::Permissions => {
                 self.x11_reachable = crate::x11::reachable();
                 log::send(&Outgoing::Permissions(self.permissions()));
@@ -416,37 +377,6 @@ impl Controller {
                 }
             }
             Command::Shutdown => self.shutdown("commande shutdown"),
-        }
-    }
-
-    /// Starts a `transcribe_file` on a thread of its own; a second request while one runs is refused.
-    fn transcribe_file(&mut self, request: protocol::FileRequest) {
-        let cancel = steno_audio_common::media::Cancel::default();
-        {
-            let mut job = self.file_job.lock().unwrap_or_else(|e| e.into_inner());
-            if job.is_some() {
-                log::send(&Outgoing::Error {
-                    code: ErrorCode::FileFailed,
-                    message: "Une transcription de fichier est déjà en cours.".into(),
-                    recoverable: true,
-                });
-                return;
-            }
-            *job = Some((request.request_id.clone(), cancel.clone()));
-        }
-        let (job, models, active) = (self.file_job.clone(), self.models.clone(), self.session_active.clone());
-        let spawned = std::thread::Builder::new().name("steno.file".into()).spawn(move || {
-            steno_audio_common::filejob::run(request, cancel, &models);
-            *job.lock().unwrap_or_else(|e| e.into_inner()) = None;
-            unload_if_idle(&models, &active);
-        });
-        if let Err(e) = spawned {
-            *self.file_job.lock().unwrap_or_else(|e| e.into_inner()) = None;
-            log::send(&Outgoing::Error {
-                code: ErrorCode::FileFailed,
-                message: format!("Transcription du fichier impossible : {e}"),
-                recoverable: true,
-            });
         }
     }
 
@@ -489,7 +419,7 @@ impl Controller {
         };
         // Acknowledge the new session before its audio callbacks can emit segments.
         log::send(&Outgoing::State(CaptureState::Listening));
-        if let Some(message) = live_model_notice(&models::models_dir()) {
+        if let Some(message) = jobs::live_model_notice(&models::models_dir()) {
             log::info("live transcription model missing: downloading it before the first sentence");
             log::send(&Outgoing::Error { code: ErrorCode::ModelMissing, message, recoverable: true });
         }
@@ -515,24 +445,10 @@ impl Controller {
         self.session_active.store(false, Ordering::SeqCst);
         // The end of the session must not wait for a model download (minutes on a slow link).
         self.models.interrupt_waits();
-        let done = Arc::new(StopSignal { output: s.output(), ..Default::default() });
+        let output = s.output();
+        // Seul le contrôleur détient la session (les tests du mot d'appel n'ont qu'une référence faible).
+        let done = jobs::stop_in_background(s, output, Session::stop);
         self.pending_stop = Some(done.clone());
-        let d = done.clone();
-        std::thread::spawn(move || {
-            // Seul le contrôleur détient la session (les tests du mot d'appel n'ont qu'une référence faible).
-            let mut s = s;
-            let session = loop {
-                match Arc::try_unwrap(s) {
-                    Ok(x) => break x,
-                    Err(back) => {
-                        s = back;
-                        std::thread::sleep(Duration::from_millis(20));
-                    }
-                }
-            };
-            session.stop();
-            d.set();
-        });
         Some(done)
     }
 
@@ -541,22 +457,7 @@ impl Controller {
             log::send(&Outgoing::State(CaptureState::Stopped));
             return;
         };
-        // Stopped is a drain boundary: no segment from this session may follow it. A session that
-        // takes too long goes on writing its audio in the background (`diarize`, `retranscribe`
-        // and `shutdown` wait for it), but sends nothing more.
-        if !done.wait(Some(STOP_ANSWER_WITHIN)) {
-            done.output.close();
-            log::warn("the session is still draining: answering `stopped`, its audio is still being written");
-            log::send(&Outgoing::Error { code: ErrorCode::AsrFailed, message: STILL_DRAINING.into(), recoverable: true });
-        }
-        log::info("capture stopped");
-        log::send(&Outgoing::State(CaptureState::Stopped));
-        // Retour au niveau de repos, jamais pendant que les derniers énoncés sont transcrits.
-        let (models, active) = (self.models.clone(), self.session_active.clone());
-        std::thread::spawn(move || {
-            done.wait(None);
-            unload_if_idle(&models, &active);
-        });
+        jobs::answer_stop(done, &self.models, &self.session_active);
     }
 
     fn wake_test(&mut self, seconds: f64) {
@@ -569,7 +470,7 @@ impl Controller {
                 std::thread::sleep(dur);
                 let samples = weak.upgrade().map(|s| s.collector_take(id)).unwrap_or_default();
                 // During a session, the session's own retry policy applies.
-                finish_wake_test(models.recognizer(), samples);
+                jobs::finish_wake_test(models.recognizer(), samples);
             });
             return;
         }
@@ -595,10 +496,10 @@ impl Controller {
                 }
             }
             let samples = std::mem::take(&mut *buf.lock().unwrap_or_else(|e| e.into_inner()));
-            finish_wake_test(models.recognizer_for_wake_test(), samples);
+            jobs::finish_wake_test(models.recognizer_for_wake_test(), samples);
             // A test from Settings outside any capture: like the end of a capture, the idle
             // sidecar does not keep the model in memory (a capture started meanwhile keeps it).
-            unload_if_idle(&models, &active);
+            jobs::unload_if_idle(&models, &active);
         });
     }
 
@@ -621,144 +522,6 @@ impl Controller {
     }
 }
 
-/// Frees the transcription model unless a capture runs: memory goes back to its idle level.
-fn unload_if_idle(models: &SpeechModels, active: &AtomicBool) {
-    if !active.load(Ordering::SeqCst) {
-        models.unload();
-    }
-}
-
-fn finish_wake_test(recognizer: Result<Arc<models::Recognizer>, (String, bool)>, samples: Vec<f32>) {
-    let recognizer = match recognizer {
-        Ok(r) => r,
-        Err((msg, _)) => {
-            log::send(&Outgoing::Error {
-                code: ErrorCode::WakeTestFailed,
-                message: format!("Modèle de transcription indisponible : {msg}"),
-                // The next test or `start` tries the model again.
-                recoverable: true,
-            });
-            return;
-        }
-    };
-    // Transcription brute, sans correction par le vocabulaire (c'est ce qu'on teste).
-    match recognizer.transcribe(&samples) {
-        Ok(text) => log::send(&Outgoing::WakeTest { text: text.trim().to_string() }),
-        Err(e) => log::send(&Outgoing::Error {
-            code: ErrorCode::WakeTestFailed,
-            message: format!("Transcription du test impossible : {e:#}"),
-            recoverable: true,
-        }),
-    }
-}
-
-fn wait_pending(pending: Option<Arc<StopSignal>>) {
-    if let Some(p) = pending {
-        p.wait(None);
-    }
-}
-
-fn diarize(pending: Option<Arc<StopSignal>>, meeting_id: String, dir: PathBuf, file: String) {
-    // Le fichier n'est complet qu'une fois la capture arrêtée.
-    wait_pending(pending);
-    let path = dir.join(&file);
-    if !path.is_file() {
-        log::send(&Outgoing::Error {
-            code: ErrorCode::DiarizeFailed,
-            message: format!("Diarisation impossible : Fichier audio introuvable : {}", path.display()),
-            recoverable: true,
-        });
-        return;
-    }
-    let samples = match steno_audio_common::wav::load_mono_16k(&path) {
-        Ok(s) => s,
-        Err(e) => {
-            log::send(&Outgoing::Error {
-                code: ErrorCode::DiarizeFailed,
-                message: format!("Diarisation impossible : {e:#}"),
-                recoverable: true,
-            });
-            return;
-        }
-    };
-    // Personne n'a parlé côté appel (fichier vide ou silencieux) : rien à attribuer.
-    if samples.len() < 16_000 || steno_audio_common::levels::dbfs(&samples) < -70.0 {
-        log::info(&format!("diarisation : aucune voix dans {file}"));
-        log::send(&Outgoing::Diarization { meeting_id, turns: vec![] });
-        return;
-    }
-    let started = Instant::now();
-    match models::diarize(&samples) {
-        Ok(raw) => {
-            let turns = steno_audio_common::post::turns(&raw, 0.3);
-            let speakers: std::collections::HashSet<&str> = turns.iter().map(|t| t.speaker.as_str()).collect();
-            log::info(&format!(
-                "diarisation : {} tours, {} locuteurs, {:.1} s",
-                turns.len(),
-                speakers.len(),
-                started.elapsed().as_secs_f64()
-            ));
-            log::send(&Outgoing::Diarization { meeting_id, turns });
-        }
-        Err(e) => {
-            let msg = format!("{e:#}");
-            log::error(&format!("diarisation : {msg}"));
-            let prefix = if msg.contains("téléchargement") || msg.contains("chargement") {
-                "Modèles de diarisation indisponibles"
-            } else {
-                "Diarisation impossible"
-            };
-            log::send(&Outgoing::Error { code: ErrorCode::DiarizeFailed, message: format!("{prefix} : {msg}"), recoverable: true });
-        }
-    }
-}
-
-fn retranscribe(
-    pending: Option<Arc<StopSignal>>,
-    meeting_id: String,
-    dir: PathBuf,
-    language: String,
-    vocabulary: Vec<String>,
-    items: Vec<steno_protocol::RetranscribeItem>,
-) {
-    wait_pending(pending);
-    let started = Instant::now();
-    let recognizer = match models::FinalRecognizer::load(&language) {
-        Ok(r) => r,
-        Err(e) => {
-            log::error(&format!("modèle de retranscription : {e:#}"));
-            log::send(&Outgoing::Error {
-                code: ErrorCode::RetranscribeFailed,
-                message: format!("Retranscription impossible : {e:#}"),
-                recoverable: true,
-            });
-            return;
-        }
-    };
-    log::info(&format!("modèle de retranscription {} prêt en {:.1} s", recognizer.name, started.elapsed().as_secs_f64()));
-    let corrector = steno_audio_common::filters::VocabularyCorrector::new(&vocabulary);
-    let out = steno_audio_common::post::run(
-        &items,
-        &dir,
-        |s| recognizer.transcribe(s),
-        |t| corrector.correct(&steno_audio_common::filters::normalize_letters(t, Some(&language))),
-        steno_audio_common::wav::WavClipReader::open,
-    );
-    log::send(&Outgoing::Retranscription { meeting_id, items: out });
-}
-
-/// What `start` tells the core when the live transcription model is not on disk yet: its first
-/// download (≈ 490 MB) takes minutes, during which nothing is transcribed. `None` when it is there.
-/// Sent as a recoverable `model_missing` (docs/contracts.md §2); the core shows it until the first
-/// sentence. `--prefetch-models` (run by the install script) avoids it.
-fn live_model_notice(dir: &std::path::Path) -> Option<String> {
-    (!models::Asset::Parakeet.present(dir)).then(|| {
-        "Première utilisation : téléchargement du modèle de transcription (≈ 490 Mo, une seule fois). \
-         La transcription en direct commencera à la fin du téléchargement, dans quelques minutes."
-            .to_string()
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -769,21 +532,5 @@ mod tests {
         assert_eq!(tick_interval(true, false), TICK);
         assert_eq!(tick_interval(false, true), TICK);
         assert!(IDLE_TICK >= Duration::from_secs(1));
-    }
-
-    /// Issue #327: the first meeting after a package install downloaded the model without a word.
-    #[test]
-    fn start_says_when_the_live_model_must_be_downloaded_first() {
-        let d = tempfile::tempdir().unwrap();
-        let notice = live_model_notice(d.path()).expect("no notice while the model is missing");
-        assert!(notice.contains("490 Mo"), "the size is shown: {notice}");
-        assert!(!notice.to_lowercase().contains("retranscription"), "the core would take it for a retranscription error");
-
-        let parakeet = d.path().join(models::PARAKEET);
-        std::fs::create_dir_all(&parakeet).unwrap();
-        for f in ["encoder.int8.onnx", "tokens.txt"] {
-            std::fs::write(parakeet.join(f), b"").unwrap();
-        }
-        assert_eq!(live_model_notice(d.path()), None);
     }
 }

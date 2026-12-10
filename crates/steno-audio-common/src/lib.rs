@@ -10,7 +10,8 @@
 //! detection and window titles (`docs/spikes.md`, S6).
 //!
 //! Gates: no module depends on Linux, and every module builds on Unix and Windows. The `speech`
-//! feature adds the models, the live pipeline and its backlog; the `aec` feature the real echo
+//! feature adds the models, the live pipeline and its backlog, the system-independent half of a
+//! capture session (`session`) and of a controller (`jobs`); the `aec` feature the real echo
 //! canceller (without it, [`aec::EchoCanceller3::new`] returns `None`). Both are off by default
 //! so that this crate builds and tests on macOS without the native libraries only a sidecar
 //! needs.
@@ -53,6 +54,10 @@ pub mod wav;
 #[cfg(feature = "speech")]
 pub mod backlog;
 #[cfg(feature = "speech")]
+pub mod jobs;
+#[cfg(feature = "speech")]
 pub mod models;
 #[cfg(feature = "speech")]
 pub mod pipeline;
+#[cfg(feature = "speech")]
+pub mod session;

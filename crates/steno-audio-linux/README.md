@@ -72,12 +72,16 @@ pipeline (`pipeline.rs`, `backlog.rs`, `segmenter.rs`, `levels.rs`, `resample.rs
 filters and post-processing (`filters.rs`, `post.rs`), WebRTC echo cancellation (`aec.rs`), WAV
 files (`wav.rs`), recording import (`media.rs`, `filejob.rs`), iCalendar expansion (`ical.rs`),
 and the pure heuristics: call start and end and process attribution (`calls.rs`), window titles
-(`titles.rs`), device order and sound cue (`devices.rs`). Its pure modules build and are tested
+(`titles.rs`), device order and sound cue (`devices.rs`), and the system-independent half of a
+capture session (`session.rs`: pipelines, files, levels, mixing of the app streams, aside, pause
+and mute) and of the controller (`jobs.rs`: the answer to `stop`, wake word test transcription,
+diarization, retranscription, recording import). Its pure modules build and are tested
 on every system; its `speech` feature (models, pipeline) and `aec` feature (WebRTC) are turned on
 by this crate on Linux only. `wav.rs`, `media.rs`, `filejob.rs` and `pipeline.rs` still use Unix
 file permissions (`cfg(unix)`).
 
-This crate keeps what depends on Linux: PulseAudio / PipeWire (`pulse.rs`, `capture.rs`, the
+This crate keeps what depends on Linux: PulseAudio / PipeWire (`pulse.rs`, the streams of
+`capture.rs`, the
 transport and headphone guesses of `devices.rs`), `/proc` (`procinfo.rs`), the call monitor
 (`calls.rs`), X11 windows (`x11.rs`), the Evolution and `calendars.txt` sources (`calendar.rs`),
 the protocol controller (`controller.rs`, which drives these) and the command-line tools
