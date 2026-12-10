@@ -737,7 +737,9 @@ facturation à l'usage sans votre accord.
 
 **Windows ?** Non pris en charge : la capture du son des applications d'appel et l'exécution des
 modèles de transcription sont écrites pour chaque système (sidecar Swift sur macOS, PulseAudio /
-PipeWire sur Linux), et il n'en existe pas encore de version Windows.
+PipeWire sur Linux), et il n'en existe pas encore de version Windows. Ce que coûterait un
+portage, avec des mesures des modèles de transcription sous Windows, est décrit dans
+[`docs/spikes.md`, S6](docs/spikes.md#s6--windows-issue-946) (en anglais).
 
 ## Contribuer
 

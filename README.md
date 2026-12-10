@@ -682,7 +682,8 @@ environment's API keys to the agent, so it never switches it to API billing unle
 
 **Windows?** Not supported: capturing a call app's audio and running the speech models are
 written for each system (a Swift sidecar on macOS, PulseAudio / PipeWire on Linux), and there is
-no Windows version of them yet.
+no Windows version of them yet. What a port would take, with measurements of the speech models on
+Windows, is in [`docs/spikes.md`, S6](docs/spikes.md#s6--windows-issue-946).
 
 ## Contributing
 

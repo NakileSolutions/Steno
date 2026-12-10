@@ -24,6 +24,7 @@
 | S3 Agents | ✅ Claude Code · ⏳ Codex | `claude` 2.1.332 options checked (`--help`); read-only policy tested end to end with a fake `claude` that actually calls the hook | Codex: `codex exec --json`, `codex exec resume`, `-c mcp_servers={}`; then record the verified versions in `docs/adapters.md` |
 | S4 Workstation | ✅ passed on a Mac | `steno doctor` shows the permission state reported by the sidecar and the steps to follow | Nothing |
 | S5 Footprint | ✅ passed on a Mac (after windows on demand) | Tauri app compiled and launched on Linux (Xvfb) with the real core | Measure again after a day of meetings; profile the WebKit growth, the sidecar and the core after a meeting (see S5) |
+| S6 Windows (issue #946) | 🟡 conditional go: desk study + speech models measured on GitHub Windows runners | Nothing run on a Windows laptop | Teams desktop capture on a real Windows 11 machine, code-signing identity (see S6) |
 
 ## S1 — Capture
 
@@ -142,6 +143,184 @@ destroyed (a minimised one stays).
 - The sidecar keeps 151 MB after a meeting, and the core 111 MB: check that the models and the
   meeting buffers are released when listening stops.
 - Measure again after a full day of meetings with this version.
+
+## S6 — Windows (issue #946)
+
+Question: what would a Windows version cost, and is anything blocking it? This is a desk study
+plus one measurement on GitHub-hosted Windows runners (10 December 2026). **Nothing has run on a
+Windows laptop, and no call has been captured on Windows.** It does not change the product.
+
+### Verdict: conditional go
+
+None of the five areas makes the port impossible, and the speech models are measured and fine.
+Two points must be settled **before** step 2 starts, because each one can stop it:
+
+1. **Capturing the new Teams desktop app.** Per-process capture (WASAPI process loopback) is
+   reported to return **silence** for the new Teams app (`ms-teams.exe`), in both include and
+   exclude mode, while Slack, Zoom and Teams in a browser work
+   ([Windows-classic-samples #414](https://github.com/microsoft/Windows-classic-samples/issues/414),
+   open, no answer from Microsoft). The likely cause is that Windows does not hand
+   "Communications" streams to process loopback. The fallback is capturing the whole output
+   device, which also records every other app's sound (notifications, music) into the "them"
+   channel. Check on a real Windows 11 machine during a Teams call: if the fallback is the only
+   way, decide whether that is acceptable for Teams, Sténo's main call app.
+2. **A code-signing identity.** An unsigned installer for an app that records audio is not
+   realistic (Defender, SmartScreen, Smart App Control). Azure Artifact Signing (about $10 a month)
+   accepts organisations in the EU, but individuals only in the US and Canada; a commercial OV
+   certificate costs about $200–400 a year plus a hardware or cloud key; SignPath Foundation is
+   free for open-source projects but signs in its own name. Validation takes days to weeks.
+
+Rough total for step 2: **about 3½ to 5 months of one developer**, plus the signing calendar time.
+
+### Measurements: speech models (sherpa-onnx)
+
+Standalone bench built from the Linux sidecar's model code (same files, SHA-256 pins and
+settings: CPU, `threads = min(4, ncpu)`), run on GitHub runners
+([run](https://github.com/NakileSolutions/Steno/actions/runs/48521420223); the bench lived on a
+throwaway branch, since deleted). Input: 241.5 s of French synthetic speech (two voices) read from
+the made-up `fixtures/daily-45min.jsonl`, 85 utterances. Real-time factor (RTF) = processing time
+/ audio duration; lower is faster. One run per figure; WER is a rough normalised word error rate
+against the script.
+
+| Runner (4 vCPU, 16 GB) | Model | Load | RTF, 4 threads (2 threads) | Peak memory | WER |
+|---|---|---|---|---|---|
+| Windows x64, Xeon 8370C | Parakeet (live) | 2.6 s | 0.163 (0.115) | 849 MB | 0.085 |
+| | Canary (end of meeting) | 1.4 s | 0.183 | 406 MB | 0.182 |
+| | Diarization | 0.4 s | 0.244 | 357 MB | 2 speakers found |
+| | Silero VAD | 0.05 s | 0.006 | 75 MB | |
+| Windows x64, EPYC 9V45 | Parakeet | 1.5 s | 0.080 (0.047) | 848 MB | 0.085 |
+| | Canary | 0.8 s | 0.095 | 406 MB | 0.182 |
+| | Diarization | 0.2 s | 0.117 | 356 MB | 2 speakers found |
+| Windows ARM64, Cobalt 100 | Parakeet | 2.0 s | 0.069 (0.080) | 844 MB | 0.082 |
+| | Canary | 1.3 s | 0.091 | 400 MB | 0.172 |
+| | Diarization | 0.2 s | 0.259 | 316 MB | 2 speakers found |
+| Linux x64 (baseline), EPYC 7763 | Parakeet | 2.0 s | 0.126 (0.083) | 1,074 MB | 0.083 |
+| | Canary | 1.0 s | 0.129 | 463 MB | 0.166 |
+| | Diarization | 0.3 s | 0.232 | 376 MB | 2 speakers found |
+
+- Live transcription runs 6 to 20 times faster than real time; the slowest utterance (about 4 s
+  of speech) took 0.2–0.8 s. Transcripts are the same on every system.
+- Memory: peak working set on Windows, VmHWM on Linux. Windows gave the memory back once the
+  models were dropped (59 MB left); Linux kept about 700 MB resident.
+- Build: `sherpa-onnx` 2.0.3 downloads prebuilt static libraries for Windows x64 and ARM64 (127
+  MB compressed, no CMake needed). They use the static C runtime: the sidecar must be built with
+  `-C target-feature=+crt-static` (otherwise `LNK4098`, an unsupported runtime mix). No Windows GPU
+  build is published; the CPU is enough.
+- On these hyperthreaded runners 2 threads beat 4 for Parakeet: base the thread count on physical
+  cores.
+- A runner is not a laptop. Still to measure on a typical 4–8 core laptop (x64 and ARM64): on
+  battery and in power-saver mode, with a call and a browser open, two channels at once, cold load
+  after a reboot, an 8 GB machine, a real-voice recording.
+
+### Capture and call detection
+
+- **Call app**: WASAPI process loopback (`ActivateAudioInterfaceAsync` on
+  `VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK`), one capture per watched app's root process, including
+  its process tree, mixed and resampled to 16 kHz mono. No permission prompt for a desktop app.
+  Microsoft documents build 20348 as the minimum: target Windows 11, Windows 10 22H2 at best
+  effort. The [`wasapi`](https://github.com/HEnquist/wasapi-rs) crate (MIT) wraps it in safe Rust;
+  `cpal` only captures a whole device. For a browser the tree includes every other tab.
+- **Microphone**: shared-mode WASAPI, a separate channel. Echo cancellation: reuse the Linux
+  sidecar's WebRTC AEC3 (`aec.rs`) with the call app's sound as reference. Windows' own AEC
+  depends on the driver and only takes a whole output device as reference. Risk: the
+  `webrtc-audio-processing` crate does not build its bundled copy with MSVC yet (fix open, not
+  merged).
+- **Call detection**: active capture sessions (`IAudioSessionManager2`) → process ids → parent
+  chain → watched app, replacing `/proc` and PulseAudio. **Titles**: `EnumWindows` +
+  `GetWindowTextW`, no permission needed; the new Teams title format and its
+  `ms-teams_modulehost.exe` call process are not verified; WebView2 processes are shared between
+  apps.
+- **Protocol** (`docs/contracts.md` §2): no new command or event. To generalise: `WatchApp.bundles`
+  holds executable names (a `windows_call_apps()` catalogue; today Windows would get the macOS
+  bundle ids), `devices.id` is a Windows endpoint id, `permissions.microphone` comes from the
+  privacy settings (`request_permission` opens `ms-settings:privacy-microphone`), and a
+  whole-device capture mode like Linux's `STENO_TAP_MODE=global` becomes the Teams fallback.
+- `unsafe` is unavoidable in 3–5 functions (window enumeration, device-change listener), each
+  reviewed as for `pulse.rs`.
+
+### Rest of the desktop (core, CLI, app)
+
+The core, protocol and CLI probably compile already (almost every `cfg(unix)` has a fallback),
+so most gaps would be **silent wrong behaviour**, not build errors. Not checked with
+`cargo check --target x86_64-pc-windows-msvc` (the target is not installed on the machine used).
+
+- **Must fix first**: `paths.rs` merges `PATH` with `:` and drops every entry containing `:`, so
+  every `C:\…` entry is lost and no program is found. Use `std::env::join_paths`.
+- **Agent processes**: timeout and cancel only kill the direct child (`process_group`/`killpg` are
+  Unix): use a Job Object. npm-installed CLIs are `.cmd` shims, and since Rust 1.77.2 arguments
+  that cannot be safely escaped for `cmd.exe` are refused: prefer the native `.exe`, keep prompts
+  on stdin.
+- **Small items**: `.exe` suffix where binaries are looked up (sidecar, `steno-llm`, `steno`),
+  `%LOCALAPPDATA%` instead of the roaming `%APPDATA%` for the database, audio and about 700 MB of
+  models, owner-only ACLs instead of 0600/0700, `O_NOFOLLOW` equivalent, heartbeat process check,
+  CLI close signals, process priority (`BELOW_NORMAL_PRIORITY_CLASS` instead of `nice`), RAM and
+  disk probes, locale, a `"windows"` platform value, `steno doctor` checks (Windows build,
+  WebView2, call apps), custom agent command (`sh -c`).
+- **Calendar**: reading `.ics` files and URLs ports easily; classic Outlook through COM is fragile,
+  the new Outlook has no local API, and Microsoft Graph is not local-first.
+- **Tauri**: tray, global shortcuts, autostart and single instance should work as they are. The
+  windows use macOS-only transparency effects: a Windows config needs Mica or an opaque
+  background. Toasts need an AppUserModelID, so only an installed build shows them.
+- **Kept audio and imports**: the encoders and converters used today (`ffmpeg`, GStreamer,
+  `opusenc`, `antiword`) are not on Windows: Media Foundation or a Rust encoder.
+- **Local AI** (`steno-llm`): llama.cpp builds with MSVC (Build Tools, CMake, libclang), with the
+  same AVX2 flags as `make llm`.
+
+### Agents and the read-only policy
+
+Rule 2 can be kept on Windows; the policy does not block the port, but not every CLI qualifies.
+
+| CLI | On native Windows | Read-only policy |
+|---|---|---|
+| Claude Code | native `claude.exe` (installer, winget, npm) | **holds fully** once the hook is ported: launch it in exec form (no shell between Claude Code and `steno policy-hook`; in PowerShell 5.1 `\|\| exit 2` does not parse) and set `CLAUDE_CODE_USE_POWERSHELL_TOOL=0` (a PowerShell tool outside the allowlist is refused anyway, so this fails closed). Its own OS sandbox is WSL-only, but Sténo does not use it |
+| Codex | native, with Windows sandbox modes | **only** with the MXC or elevated sandbox: in the unelevated mode OpenAI calls network blocking "advisory", so a shell could reach the network with the user's credentials. Disabled on Windows until Sténo can check the mode |
+| Gemini CLI | npm | same CLI-level layers as on macOS and Linux |
+| OpenCode | native, WSL recommended | same CLI-level layers; experimental until a live refusal test |
+| Custom command | `sh -c` | disabled on Windows |
+
+The hook's path checks (`policy/paths.rs`, `shell.rs`) are POSIX-only. Most mismatches are
+refused (fail closed), with one real hole to close before shipping: an NTFS alternate data stream
+(`key.pem::$DATA`) would slip past an exclusion such as `*.pem`. The Windows path layer (drive
+letters, `\\?\` and MSYS paths, UNC and device names, case-insensitive roots, `:` refused after the
+drive) is the biggest item of this area.
+
+### Installer, signing and updates
+
+- **Installer**: Tauri NSIS, per user (`%LOCALAPPDATA%`, no admin prompt, silent update with
+  `/S`), WebView2 bootstrapper, in a `tauri.windows.conf.json`. MSI only if companies ask for
+  managed rollout. Then a winget manifest.
+- **Update verification**: `install.sh`, `/bin/sh` and `ssh-keygen` are not there (OpenSSH Client
+  is an optional Windows feature). Replace `ssh-keygen -Y verify` with a Rust verifier (it could
+  replace it on every system), then download, check `SHA256SUMS.sig`, the hash and the Authenticode
+  signature, and run the installer. A PowerShell script for the first install.
+- **Signing**: see point 2 of the verdict. The Authenticode key would live in a cloud service
+  called from CI; the release key that signs `SHA256SUMS` stays off GitHub.
+- **CI**: a `windows-latest` job (checks, tests, clippy for `cfg(windows)` code, NSIS bundle,
+  silent install), about 45–60 min cold; `release.yml` gets a fifth file; `deny.toml` gets the
+  Windows target.
+
+### Step 2 work items
+
+Sizes: S ≤ 3 days, M ≤ 2 weeks, L > 2 weeks.
+
+| Area | Item | Size |
+|---|---|---|
+| Gate | Teams desktop capture on a real Windows 11 machine (per process, then the fallback) | S |
+| Gate | Code-signing identity (Artifact Signing or SignPath) | L (calendar) |
+| Capture | Move the system-independent modules out of `steno-audio-linux` into a shared crate | M |
+| Capture | `steno-audio-windows`: per-process capture, mixing, Teams fallback | L |
+| Capture | Microphone, device changes, WebRTC AEC on MSVC, headset detection | M |
+| Capture | Call detection and titles | M |
+| Capture | Permissions, call-app catalogue, contract and docs | S |
+| Models | Un-gate sherpa-onnx, `+crt-static`, local model folder, stale-download check, ACLs on recordings, thread count | M |
+| Models | Laptop benchmark campaign (x64, ARM64, battery, two channels in a call) | M |
+| Desktop | `PATH`, `.exe` names, data folders, ACLs, heartbeat, priority, locale, platform, doctor | M |
+| Desktop | Job Objects for agent processes, `.cmd` shims | M |
+| Desktop | Tauri Windows config (window look, toasts), kept-audio encoding | M |
+| Desktop | `steno-llm` on MSVC | M |
+| Policy | Windows path layer in the hook, with its tests run on Windows | L |
+| Policy | Hook in exec form, Codex sandbox check, custom command off, Windows fake CLIs in CI | M |
+| Release | NSIS config, Rust signature verifier, Windows updater, `install.ps1`, CI and release jobs, winget | L |
 
 ## Done in this environment (Linux)
 
