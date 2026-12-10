@@ -280,7 +280,7 @@ jobs:
   # lockfile (lints, profiles, dependencies), the Cargo configuration, the UI's dependencies
   # (the Tauri CLI builds the app) or this workflow. When the changed files cannot be listed, it
   # runs: a skipped build would go unnoticed. The same goes for the installer job, on
-  # scripts/install.sh or this workflow (and on demand).
+  # scripts/install.sh or this workflow (and on demand), and for the Windows job (see there).
   changes:
     name: Changed paths
     runs-on: ubuntu-24.04
@@ -288,6 +288,7 @@ jobs:
     outputs:
       macos: ${{ steps.diff.outputs.macos }}
       install: ${{ steps.diff.outputs.install }}
+      windows: ${{ steps.diff.outputs.windows }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -298,11 +299,13 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = workflow_dispatch ]; then
             echo "macos=${{ inputs.macos }}" >> "$GITHUB_OUTPUT"
+            echo "windows=true" >> "$GITHUB_OUTPUT"
             echo "install=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           if ! files=$(git diff --name-only "$BASE" HEAD); then
             echo "::warning::cannot list the files changed since '$BASE': building on macOS anyway"
             echo "macos=true" >> "$GITHUB_OUTPUT"
+            echo "windows=true" >> "$GITHUB_OUTPUT"
             echo "install=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           if grep -qE '^(scripts/install\.sh|\.github/workflows/ci\.yml)$' <<< "$files"; then
@@ -314,6 +317,11 @@ jobs:
             echo "macos=true" >> "$GITHUB_OUTPUT"
           else
             echo "macos=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -qE '^(fixtures/protocol/|crates/steno-(core|protocol|cli|llm|audio-windows)/|app/src-tauri/|app/ui/package(-lock)?\.json$|Cargo\.(toml|lock)$|\.cargo/|\.github/workflows/ci\.yml$)' <<< "$files"; then
+            echo "windows=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "windows=false" >> "$GITHUB_OUTPUT"
           fi
 
   macos:
@@ -371,6 +379,63 @@ jobs:
       # debug profile clippy also uses: build scripts already run are not run again.
       - name: clippy (macOS-only code)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  # Windows (issue #946, docs/spikes.md S6): what builds on Windows today, so that a regression
+  # there is seen as the port goes on. Runs only when a pull request or a push to main touches
+  # the shared crates, the app, the Windows sidecar, the protocol golden files, the workspace
+  # manifest, lockfile or Cargo configuration, the UI's dependencies or this workflow (the
+  # `changes` job), and on demand.
+  # Covered: the UI (types, unit tests) and the crates that build, pass clippy and pass their
+  # tests on Windows. Not covered yet, each to be added here by the issue that makes it pass:
+  # - steno-core, and steno-cli and steno-app that embed it: the library has Windows-only
+  #   warnings (unused variables behind `cfg(unix)`) and its unit tests use `std::os::unix`
+  #   (#964, then #965 and #966 for the agent processes and the policy hook). steno-app also
+  #   needs `.exe` sidecar placeholders (`bundle.externalBin`) and the built UI.
+  # - steno-audio-linux: the Linux sidecar, never shipped on Windows, where its manifest has
+  #   unused dependencies. The shared audio crate (#960) and steno-audio-windows (#961) go here.
+  # - the UI's core-contract.test.ts: it builds a TypeScript program from a Windows path and
+  #   finds no source file.
+  # The lint job runs cargo-deny for the Windows target too (deny.toml).
+  windows:
+    name: Shared crates and UI (Windows)
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Git for Windows checks text files out with CRLF line endings, and the protocol golden
+      # files (fixtures/protocol) are compared byte for byte with what the code writes.
+      - name: Check out with LF line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.100.1" # exact version, bumped on purpose: CONTRIBUTING.md
+          components: clippy
+      # Keeps the compiled dependencies and llama.cpp (built by steno-llm's build script with
+      # the runner's CMake, MSVC and LLVM): about 10 minutes from a cold cache.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ hashFiles('Cargo.toml', '.cargo/config.toml') }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # The newest 26.x, not the one cached on the runner: security releases apply at once.
+          node-version: 26
+          check-latest: true
+          cache: npm
+          cache-dependency-path: app/ui/package-lock.json
+      - name: UI (dependencies, checks, unit tests)
+        working-directory: app/ui
+        run: npm ci && npm run check && npx vitest run --exclude src/lib/__tests__/core-contract.test.ts
+      - name: clippy (protocol, local AI helper)
+        run: cargo clippy -p steno-protocol -p steno-llm --all-targets --locked -- -D warnings
+      - name: Build and test (protocol, local AI helper)
+        run: |
+          cargo build -p steno-protocol -p steno-llm --locked
+          cargo test -p steno-protocol -p steno-llm --locked
 
   # scripts/install.sh ships with each release to every new user (README): run it for real, as a new
   # user would, against the latest published release, on a fresh Ubuntu 22.04 (the oldest glibc
@@ -446,13 +511,13 @@ jobs:
 
   # The one check the main ruleset requires (.github/rulesets/main.json, required_status_checks:
   # keep this name in sync with it): it passes only when every job above
-  # succeeded or was skipped (macos and install, by the path filter). A failed or cancelled
+  # succeeded or was skipped (macos, windows and install, by the path filter). A failed or cancelled
   # job, including `changes` (whose failure skips macos and install), fails it. `always()` makes it run, and report, even
   # then: a skipped required check would count as passed. List every new job in `needs`.
   ci-ok:
     name: CI
     if: always()
-    needs: [linux, lint, msrv, deb, changes, macos, install]
+    needs: [linux, lint, msrv, deb, changes, macos, windows, install]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

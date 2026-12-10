@@ -3,13 +3,14 @@
 # Reference: https://embarkstudios.github.io/cargo-deny/
 
 [graph]
-# Every feature row, and the same macOS and Linux graph whichever machine runs the check.
+# Every feature row, and the same macOS, Linux and Windows graph whichever machine runs the check.
 all-features = true
 targets = [
     "aarch64-apple-darwin",
     "x86_64-apple-darwin",
     "aarch64-unknown-linux-gnu",
     "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
 ]
 
 [advisories]
