@@ -42,6 +42,9 @@ chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
 # Already in the tree through zip and chacha20: wipes the password and the key after use.
 zeroize = "1"
+# Release signatures (SSHSIG, Ed25519) checked in Rust instead of `ssh-keygen -Y verify` (issue
+# #969, `updates/sshsig.rs` parses the format itself). No default features: verification only.
+ed25519-dalek = { version = "3.0.0", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

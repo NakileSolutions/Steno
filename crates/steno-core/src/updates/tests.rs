@@ -1,5 +1,6 @@
 use super::explain::{FAILURE_CAUSES, INSTALL_SCRIPT, explain_failure, sources_blocker, tools_blocker};
 use super::install::{app_dir_of, build_release};
+use super::sshsig::testing::TestKey;
 use super::verify::{check_release_commit, git};
 use super::*;
 use std::ffi::OsStr;
@@ -382,7 +383,12 @@ fn releases_carry_their_signed_installer() {
     let sums = std::fs::read_to_string(uploaded.join("SHA256SUMS")).unwrap();
     let listed: Vec<&str> = sums.lines().filter_map(|l| l.split_whitespace().nth(1)).collect();
     assert_eq!(listed, ["Steno-9.9.9-macos-arm64.tar.gz", "steno_9.9.9_amd64.deb", "install.sh"]);
-    assert!(uploaded.join("SHA256SUMS.sig").exists());
+    // The Rust verifier accepts what the release script signed, for checksums only.
+    let sig = std::fs::read(uploaded.join("SHA256SUMS.sig")).unwrap();
+    let signers = std::fs::read_to_string(d.path().join("src/crates/steno-core/release-signers")).unwrap();
+    assert!(sshsig::verify(&signers, "steno-release", sums.as_bytes(), &sig).is_ok());
+    assert!(sshsig::verify(&signers, "git", sums.as_bytes(), &sig).is_err());
+    assert!(sshsig::verify(&signers, "steno-release", format!("{sums} ").as_bytes(), &sig).is_err());
     // The keys shown to the maintainer are the installer's, and nothing else of it.
     let shown = text.split("trusts:\n").nth(1).unwrap().split("install.sh, SHA256SUMS").next().unwrap();
     assert!(shown.lines().count() == 1 && shown.contains("ssh-ed25519"), "{shown}");
@@ -833,31 +839,32 @@ fn sources_modifiees_ou_autre_branche() {
     assert!(sources_blocker(d.path()).is_none());
 }
 
-/// Throwaway SSH signing key `<dir>/cle` made with the `ssh-keygen` found in `path`; returns
-/// its public key. The signature checks cannot run without `ssh-keygen` (the update itself
-/// needs it): its absence fails the tests instead of letting them pass untested.
-fn throwaway_key(dir: &Path, path: &OsStr) -> String {
-    let key = dir.join("cle");
-    let run = Command::new("ssh-keygen").env("PATH", path).args(["-q", "-t", "ed25519", "-N", "", "-C", "test", "-f"]).arg(&key).output();
-    match run {
-        Ok(o) if o.status.success() => std::fs::read_to_string(key.with_extension("pub")).unwrap(),
-        Ok(o) => panic!("ssh-keygen failed: {}", String::from_utf8_lossy(&o.stderr)),
-        Err(e) => panic!("ssh-keygen (OpenSSH) is needed to test the update signature checks ({e}): sudo apt install openssh-client"),
-    }
+/// Writes a tag object (raw bytes) into `repo` and points `refs/tags/<name>` at it.
+fn write_tag(repo: &Path, name: &str, object: &[u8]) {
+    use std::io::Write;
+    let mut mk = test_git(repo)
+        .args(["hash-object", "-t", "tag", "-w", "--stdin", "--literally"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    mk.stdin.take().unwrap().write_all(object).unwrap();
+    let sha = String::from_utf8_lossy(&mk.wait_with_output().unwrap().stdout).trim().to_string();
+    assert!(test_git(repo).args(["update-ref", &format!("refs/tags/{name}"), &sha]).status().unwrap().success());
 }
 
-#[test]
-#[should_panic(expected = "ssh-keygen (OpenSSH) is needed")]
-fn missing_ssh_keygen_fails_the_signature_tests() {
-    let d = tempfile::tempdir().unwrap();
-    throwaway_key(d.path(), OsStr::new("/dossier/inexistant"));
+/// Tag object `name` on `commit`, signed the way `git tag -s` signs with an SSH key: the
+/// signature (namespace `namespace`) of the object so far, appended to it.
+fn ssh_signed_tag(commit: &str, name: &str, key: &TestKey, namespace: &str) -> Vec<u8> {
+    let payload = format!("object {commit}\ntype commit\ntag {name}\ntagger t <publication@test> 1795000000 +0100\n\nsigné\n");
+    format!("{payload}{}", key.sign(namespace, payload.as_bytes())).into_bytes()
 }
 
-/// Test repository with a tag signed by a throwaway SSH key.
+/// Test repository with tags signed by a throwaway SSH key (signed in Rust: no `ssh-keygen`).
 fn signed_repo() -> (tempfile::TempDir, String) {
     let d = tempfile::tempdir().unwrap();
-    let key = d.path().join("cle");
-    let pubkey = throwaway_key(d.path(), &crate::paths::effective_path());
+    let key = TestKey::new(1);
+    let pubkey = key.public();
     let repo = d.path().join("depot");
     std::fs::create_dir_all(&repo).unwrap();
     let g = |args: &[&str]| {
@@ -870,32 +877,37 @@ fn signed_repo() -> (tempfile::TempDir, String) {
     std::fs::write(repo.join("Cargo.toml"), "[workspace.package]\nversion = \"9.9.9\"\n").unwrap();
     g(&["add", "Cargo.toml"]);
     g(&[&id[..], &["commit", "-q", "-m", "x"]].concat());
-    let k = format!("user.signingkey={}", key.display());
-    let sign = |name: &str| g(&[&id[..], &["-c", "gpg.format=ssh", "-c", &k, "tag", "-s", name, "-m", "signé"]].concat());
-    sign("v9.9.9");
-    sign("v0.1.0");
+    let commit = g(&["rev-parse", "HEAD"]);
+    for name in ["v9.9.9", "v0.1.0"] {
+        write_tag(&repo, name, &ssh_signed_tag(&commit, name, &key, "git"));
+    }
     g(&[&id[..], &["tag", "-a", "v9.9.8", "-m", "annoté sans signature"]].concat());
     g(&[&id[..], &["tag", "v9.9.7"]].concat());
     // Old signed tag (v0.1.0) published again under another name.
     let old = g(&["rev-parse", "refs/tags/v0.1.0"]);
     g(&["update-ref", "refs/tags/v9.9.6", &old]);
     // Fake SSH block in the message, final signature of another type.
-    let commit = g(&["rev-parse", "HEAD"]);
     let forged = format!(
         "object {commit}\ntype commit\ntag v9.9.5\ntagger t <publication@test> 1795000000 +0100\n\n\
          -----BEGIN SSH SIGNATURE-----\nZmF1eA==\n-----END SSH SIGNATURE-----\n\
          -----BEGIN PGP SIGNATURE-----\nZmF1eA==\n-----END PGP SIGNATURE-----\n"
     );
-    let mut mk = test_git(&repo)
-        .args(["hash-object", "-t", "tag", "-w", "--stdin", "--literally"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    use std::io::Write;
-    mk.stdin.take().unwrap().write_all(forged.as_bytes()).unwrap();
-    let sha = String::from_utf8_lossy(&mk.wait_with_output().unwrap().stdout).trim().to_string();
-    g(&["update-ref", "refs/tags/v9.9.5", &sha]);
+    write_tag(&repo, "v9.9.5", forged.as_bytes());
+    // Real SSH signature followed by a PGP block: the last block is the signature, refused.
+    let good = ssh_signed_tag(&commit, "v9.9.4", &key, "git");
+    write_tag(&repo, "v9.9.4", &[&good[..], b"-----BEGIN PGP SIGNATURE-----\nZmF1eA==\n-----END PGP SIGNATURE-----\n"].concat());
+    // Signed for checksums (namespace steno-release), not for tags.
+    write_tag(&repo, "v9.9.3", &ssh_signed_tag(&commit, "v9.9.3", &key, "steno-release"));
+    // Message changed after signing.
+    write_tag(
+        &repo,
+        "v9.9.2",
+        &String::from_utf8(ssh_signed_tag(&commit, "v9.9.2", &key, "git")).unwrap().replacen("signé", "signe", 1).into_bytes(),
+    );
+    // Signed by another key.
+    write_tag(&repo, "v9.9.1", &ssh_signed_tag(&commit, "v9.9.1", &TestKey::new(2), "git"));
+    // Text after the signature.
+    write_tag(&repo, "v9.8.9", &[&ssh_signed_tag(&commit, "v9.8.9", &key, "git")[..], b"after\n"].concat());
     let signers = format!("publication@test namespaces=\"git\" {}", pubkey.trim());
     (d, signers)
 }
@@ -904,7 +916,13 @@ fn signed_repo() -> (tempfile::TempDir, String) {
 fn tag_signed_by_a_release_key() {
     let (d, signers) = signed_repo();
     let repo = d.path().join("depot");
-    assert!(verify_tag(&repo, "v9.9.9", &signers).is_ok());
+    let ok = verify_tag(&repo, "v9.9.9", &signers).unwrap();
+    assert!(ok.starts_with("Good \"git\" signature for publication@test with ED25519 key SHA256:"), "{ok}");
+    for tag in ["v9.9.4", "v9.9.3", "v9.9.2", "v9.9.1", "v9.8.9"] {
+        assert!(verify_tag(&repo, tag, &signers).is_err(), "{tag}");
+    }
+    let only_checksums = signers.replace("namespaces=\"git\"", "namespaces=\"steno-release\"");
+    assert!(verify_tag(&repo, "v9.9.9", &only_checksums).unwrap_err().to_string().contains("aucune clé"));
     assert!(verify_tag(&repo, "v9.9.8", &signers).unwrap_err().to_string().contains("signé"));
     assert!(verify_tag(&repo, "v9.9.7", &signers).unwrap_err().to_string().contains("n'est pas signé"));
     assert!(verify_tag(&repo, "v9.9.9", RELEASE_SIGNERS).is_err(), "key unknown to Sténo: refused");
@@ -951,8 +969,10 @@ fn macos_app_is_signed_with_the_hardened_runtime() {
 
 #[test]
 fn release_key_fingerprint() {
-    assert_eq!(signer_fingerprints(RELEASE_SIGNERS), ["SHA256:cVy45Aj++geRYY+SECDc0QWkd3WQQ6H+nBMPjKV9+PY"]);
-    assert!(signer_fingerprints("# comment only\n").is_empty());
+    for namespace in ["git", "steno-release"] {
+        assert_eq!(sshsig::allowed_fingerprints(RELEASE_SIGNERS, namespace), ["SHA256:cVy45Aj++geRYY+SECDc0QWkd3WQQ6H+nBMPjKV9+PY"]);
+    }
+    assert!(sshsig::allowed_fingerprints("# comment only\n", "git").is_empty());
 }
 
 #[test]

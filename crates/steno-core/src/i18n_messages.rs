@@ -378,6 +378,18 @@ static TABLE: &[(&str, &str)] = &[
     ("le tag {} n'est pas signé par une clé de publication de Sténo", "tag {} is not signed by a Sténo release key"),
     ("signature du tag {} invalide ou inconnue : {}", "invalid or unknown signature on tag {}: {}"),
     ("le tag {} n'est pas sur la branche main du dépôt officiel", "tag {} is not on the main branch of the official repository"),
+    // ------------------------------------------------------------ updates/sshsig.rs
+    ("signature SSH trop grande", "SSH signature too large"),
+    ("ce n'est pas une signature SSH", "not an SSH signature"),
+    ("signature SSH mal formée", "malformed SSH signature"),
+    ("signature SSH mal formée ou non prise en charge (Ed25519 seulement)", "malformed or unsupported SSH signature (Ed25519 only)"),
+    (
+        "signature SSH destinée à un autre usage (espace de noms « {} », attendu « {} »)",
+        "SSH signature for another use (namespace “{}”, expected “{}”)",
+    ),
+    ("signature SSH : algorithme de hachage non pris en charge", "SSH signature: unsupported hash algorithm"),
+    ("signature SSH faite par une clé qui n'est pas autorisée à signer", "SSH signature made by a key that is not allowed to sign"),
+    ("la signature SSH ne correspond pas aux données signées", "the SSH signature does not match the signed data"),
     // ------------------------------------------------------------ sidecar.rs
     ("impossible de lancer le sidecar audio « {} »", "cannot start the audio sidecar “{}”"),
     ("stdout du sidecar", "sidecar stdout"),

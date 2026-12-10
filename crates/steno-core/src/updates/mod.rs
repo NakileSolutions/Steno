@@ -19,6 +19,7 @@
 use install::install_method;
 mod explain;
 mod install;
+mod sshsig;
 #[cfg(test)]
 mod tests;
 mod verify;
@@ -40,28 +41,11 @@ pub(crate) const REPO: &str = "NakileSolutions/Steno";
 /// Version de ce binaire.
 pub(crate) const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
-/// SSH keys allowed to sign version tags (`allowed_signers` format of `ssh-keygen`), shared
+/// SSH keys allowed to sign version tags (`allowed_signers` format of `ssh-keygen`, read by
+/// [`sshsig`]), shared
 /// with the release workflow. To change keys: first release, signed with the old one, a
 /// version that adds the new line (RELEASING.md).
 pub(crate) const RELEASE_SIGNERS: &str = include_str!("../../release-signers");
-
-/// `SHA256:…` fingerprints of the keys in an `allowed_signers` file.
-pub(crate) fn signer_fingerprints(signers: &str) -> Vec<String> {
-    use base64::Engine;
-    use sha2::Digest;
-    let b64 = base64::engine::general_purpose::STANDARD;
-    signers
-        .lines()
-        .filter(|l| !l.trim_start().starts_with('#'))
-        .filter_map(|l| {
-            let mut words = l.split_whitespace();
-            words.find(|w| w.starts_with("ssh-") || w.starts_with("ecdsa-") || w.starts_with("sk-"))?;
-            let blob = b64.decode(words.next()?).ok()?;
-            let digest = sha2::Sha256::digest(&blob);
-            Some(format!("SHA256:{}", base64::engine::general_purpose::STANDARD_NO_PAD.encode(digest)))
-        })
-        .collect()
-}
 
 /// Releasable version number: exactly `X.Y.Z` (digits only, no suffix).
 pub(crate) fn valid_version(v: &str) -> bool {

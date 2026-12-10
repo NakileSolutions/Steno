@@ -254,8 +254,9 @@ tag or the latest `main`.
   - **Built from source** (`make install`): installing fetches the version's tag into your
     clone (`git fetch`) and rebuilds locally, only if the clone tracks the official repository,
     the version is exactly `X.Y.Z`, the tag carries this name in its header and is SSH-signed by
-    the release key known to the app (`crates/steno-core/release-signers`, fingerprint checked,
-    GPG disabled), its code is at this version, and it is on `main` and newer than the sources;
+    the release key known to the app (`crates/steno-core/release-signers`; the signature is
+    checked by the app itself, in Rust, without GPG, `ssh-keygen` or your git configuration:
+    Ed25519 keys only, namespace `git` exactly, canonical signature encoding), its code is at this version, and it is on `main` and newer than the sources;
     exactly that commit, unmodified, is built. The build downloads its dependencies from their
     registries (crates.io, npm, GitHub). When the sources cannot be updated, the app offers the
     prebuilt release instead, only after you confirm.

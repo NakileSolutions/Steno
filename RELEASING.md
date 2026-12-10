@@ -123,13 +123,18 @@ Without `--bundle`, `gh` fetches the attestation from GitHub instead.
 - Only the version pull request changes the version number.
 - Tags are signed with the SSH release key. The real checks are the **Release** workflow
   (keys read from `main`, tagged commit on `main`) and the app (keys compiled in, tag on
-  `main`): `git verify-tag` against `crates/steno-core/release-signers`. The tag ruleset
+  `main`): `git verify-tag` against `crates/steno-core/release-signers` in the workflow, and
+  the app's own SSH signature verifier (Rust, `crates/steno-core/src/updates/sshsig.rs`, no
+  `ssh-keygen`). The tag ruleset
   (`.github/rulesets/tags.json`) only stops tags from being created, moved or deleted by
   anyone but administrators; it does not require signatures, which those checks verify. To change keys: first release, signed with the old
   key, a version that adds the new key to that file on `main` (and to `RELEASE_SIGNERS` in
   `scripts/install.sh`: a test keeps them identical), then sign the following versions with
   the new one. Each key line allows the `git` (tags) and `steno-release` (checksums)
-  namespaces.
+  namespaces. The app's verifier is stricter than `ssh-keygen`: **Ed25519 keys only**
+  (`ssh-ed25519`, not ECDSA, RSA or hardware `sk-` keys), and a line counts only with an
+  explicit `namespaces="…"` option and no other option. A key of another type needs a release
+  that teaches the verifier that algorithm before any version is signed with it.
 - Release `X.Y.Z` before this was signed: `FIRST_SIGNED` in `scripts/install.sh` is the first
   version that carries `SHA256SUMS.sig`; older versions are still checked with their
   attestation (GitHub CLI needed). A test checks it is not after the next release.

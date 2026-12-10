@@ -26,51 +26,58 @@ pub(super) fn origin_url(dir: &Path) -> Option<String> {
     git(dir, &["remote", "get-url", "origin"]).ok()
 }
 
+/// `git -C <dir> <args>` standard output, byte for byte (signed data must be neither trimmed nor
+/// re-encoded).
+fn git_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let out = crate::paths::command("git").arg("-C").arg(dir).args(args).output().context("git introuvable")?;
+    if !out.status.success() {
+        bail!("git {} : {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(out.stdout)
+}
+
+/// Start of the signature of a raw tag object: the last line that begins an armored block, as
+/// git's `parse_signed_buffer` finds it (any `-----BEGIN ` line, so a PGP block after an SSH one
+/// is not skipped). Everything before it is the signed payload.
+pub(super) fn signature_start(raw: &[u8]) -> Option<usize> {
+    let mut found = None;
+    let mut line = 0;
+    while line < raw.len() {
+        if raw[line..].starts_with(b"-----BEGIN ") {
+            found = Some(line);
+        }
+        line = raw[line..].iter().position(|&b| b == b'\n').map_or(raw.len(), |i| line + i + 1);
+    }
+    found
+}
+
 /// Checks that `refs/tags/<tag>` is an annotated tag **named `<tag>` in its header** (an old
-/// signed tag under a new name is refused), SSH-signed (last block of the object) by one of
-/// the keys in `signers` (`allowed_signers` format). GPG is disabled and the signing key must
-/// be among the expected fingerprints: neither the user's keyring nor their configuration is
-/// enough to get a tag accepted.
+/// signed tag under a new name is refused), SSH-signed (last block of the object, namespace
+/// `git`) by one of the keys in `signers` (`allowed_signers` format). The signature is checked
+/// in Rust ([`sshsig`]): neither GPG, `ssh-keygen`, the user's keyring nor their git
+/// configuration plays any part.
 pub(crate) fn verify_tag(dir: &Path, tag: &str, signers: &str) -> Result<String> {
     let tag_ref = format!("refs/tags/{tag}");
     if git(dir, &["cat-file", "-t", &tag_ref]).ok().as_deref() != Some("tag") {
         bail!("le tag {} n'est pas signé", tag);
     }
-    let raw = git(dir, &["cat-file", "tag", &tag_ref])?;
-    let header = raw.split("\n\n").next().unwrap_or("");
+    let raw = git_bytes(dir, &["cat-file", "tag", &tag_ref])?;
+    let header_len = raw.windows(2).position(|w| w == b"\n\n").unwrap_or(raw.len());
+    let header = String::from_utf8_lossy(&raw[..header_len]);
     if !header.lines().any(|l| l == format!("tag {tag}")) || !header.lines().any(|l| l == "type commit") {
         bail!("le tag {} ne porte pas ce nom dans son en-tête (tag renommé)", tag);
     }
-    let last_block = raw.rfind("-----BEGIN ").map(|i| &raw[i..]).unwrap_or("");
-    if !last_block.starts_with("-----BEGIN SSH SIGNATURE-----") || !raw.trim_end().ends_with("-----END SSH SIGNATURE-----") {
+    let start = signature_start(&raw).filter(|&s| s > header_len);
+    let Some(start) = start.filter(|&s| raw[s..].starts_with(b"-----BEGIN SSH SIGNATURE-----\n")) else {
         bail!("le tag {} n'est pas signé par une clé de publication de Sténo", tag);
-    }
-    let expected = signer_fingerprints(signers);
-    if expected.is_empty() {
+    };
+    if sshsig::allowed_fingerprints(signers, "git").is_empty() {
         bail!("aucune clé de publication connue");
     }
-    let tmp = std::env::temp_dir().join(format!("steno-signers-{}", uuid::Uuid::new_v4().simple()));
-    crate::paths::write_private(&tmp, signers.as_bytes())?;
-    let signers_cfg = format!("gpg.ssh.allowedSignersFile={}", tmp.display());
-    let out = crate::paths::command("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen", "-c", &signers_cfg, "-c", "gpg.ssh.revocationFile="])
-        .args(["-c", "gpg.program=/usr/bin/false", "-c", "gpg.openpgp.program=/usr/bin/false", "-c", "gpg.x509.program=/usr/bin/false"])
-        .args(["verify-tag", &tag_ref])
-        .output()
-        .context("git introuvable");
-    let _ = std::fs::remove_file(&tmp);
-    let out = out?;
-    let detail = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    if !out.status.success() {
-        bail!("signature du tag {} invalide ou inconnue : {}", tag, detail);
+    match sshsig::verify(signers, "git", &raw[..start], &raw[start..]) {
+        Ok(v) => Ok(format!("Good \"git\" signature for {} with ED25519 key {}", v.principal, v.fingerprint)),
+        Err(e) => bail!("signature du tag {} invalide ou inconnue : {e:#}", tag),
     }
-    let good = detail.lines().find(|l| l.starts_with("Good \"git\" signature")).unwrap_or("");
-    if !expected.iter().any(|fp| good.split_whitespace().any(|w| w == fp)) {
-        bail!("signature du tag {} invalide ou inconnue : {}", tag, detail);
-    }
-    Ok(detail)
 }
 
 /// Acceptable version commit: `Cargo.toml` at this version, present on the official
