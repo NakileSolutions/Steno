@@ -600,6 +600,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Serveur son", "Sound server"),
     ("Session", "Session"),
     ("Modèles audio", "Audio models"),
+    ("Sidecar audio", "Audio sidecar"),
     // ------------------------------------------------------------ doctor.rs : messages
     ("macOS {} : les process taps Core Audio demandent macOS 14.2+", "macOS {}: Core Audio process taps require macOS 14.2+"),
     ("version inconnue", "unknown version"),
@@ -627,6 +628,22 @@ static TABLE: &[(&str, &str)] = &[
     ("X11 : raccourcis globaux disponibles", "X11: global shortcuts available"),
     ("aucune session graphique détectée", "no graphical session detected"),
     ("modèle de transcription Parakeet absent de {}", "Parakeet transcription model missing from {}"),
+    (
+        "build {} : la capture du son par app demande la build {} ou plus (Windows 11)",
+        "build {}: per-app audio capture requires build {} or later (Windows 11)",
+    ),
+    (
+        "runtime WebView2 absent : l'interface de Sténo ne peut pas s'afficher",
+        "WebView2 runtime missing: Sténo's interface cannot be shown",
+    ),
+    (
+        "pas encore de catalogue d'apps de visio pour Windows : aucun appel n'est détecté",
+        "no video call app catalogue for Windows yet: no call is detected",
+    ),
+    (
+        "steno-audio.exe introuvable : la capture audio n'est pas encore livrée sous Windows",
+        "steno-audio.exe not found: audio capture has not shipped on Windows yet",
+    ),
     ("base en mémoire", "in-memory database"),
     ("la sauvegarde quotidienne échoue depuis le {} : {}", "the daily backup has been failing since {}: {}"),
     ("état des sauvegardes illisible : {}", "unreadable backup status: {}"),
@@ -647,6 +664,19 @@ static TABLE: &[(&str, &str)] = &[
     ("test impossible : {}", "test failed: {}"),
     // ------------------------------------------------------------ doctor.rs : marche à suivre
     ("Mettre à jour macOS.", "Update macOS."),
+    ("Mettre à jour Windows.", "Update Windows."),
+    (
+        "Installer le runtime WebView2 « Evergreen » de Microsoft (https://developer.microsoft.com/microsoft-edge/webview2/).",
+        "Install Microsoft's “Evergreen” WebView2 runtime (https://developer.microsoft.com/microsoft-edge/webview2/).",
+    ),
+    (
+        "Paramètres Windows → Confidentialité et sécurité → Microphone → autoriser les applications de bureau à accéder au microphone.",
+        "Windows Settings → Privacy & security → Microphone → let desktop apps access your microphone.",
+    ),
+    (
+        "Vérifier la sortie audio choisie dans Paramètres Windows → Système → Son.",
+        "Check the chosen audio output in Windows Settings → System → Sound.",
+    ),
     ("Réglages → Audio & transcription → Apps de visio.", "Settings → Audio & transcription → Video call apps."),
     (
         "Réinstaller Sténo (steno-audio est embarqué dans Steno.app) : relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources.",

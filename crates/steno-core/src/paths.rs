@@ -227,9 +227,11 @@ pub fn ensure_dirs() -> std::io::Result<()> {
 /// folder is brought back to 0700 when possible. Transcripts, prompts and logs are stored
 /// there.
 ///
-/// On Windows the folder keeps the access list it inherits from its parent: under
-/// `%LOCALAPPDATA%` (the user's profile) that is the user, `SYSTEM` and the administrators only.
-/// A `STENO_HOME` elsewhere gets whatever that folder grants.
+/// On Windows the folder gets a protected access list (nothing inherited from its parent) that
+/// grants the user, `SYSTEM` and the administrators only, as the user's profile does, and that
+/// every file and folder inside inherits: the same under `%LOCALAPPDATA%` and in a `STENO_HOME`
+/// elsewhere. A folder whose list is already protected is left as it is (`win32::make_owner_only`).
+/// A volume without access lists (FAT, some network shares) only gets a warning in the log.
 pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     if dir.as_os_str().is_empty() {
         return Ok(());
@@ -241,14 +243,22 @@ pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
         let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
         Ok(())
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        std::fs::create_dir_all(dir)?;
+        if let Err(e) = crate::win32::make_owner_only(dir) {
+            tracing::warn!("{}: access list not restricted to the user: {e}", dir.display());
+        }
+        Ok(())
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         std::fs::create_dir_all(dir)
     }
 }
 
 /// Writes a file readable by the user only (0600 on Unix), even if it already existed. On Windows
-/// it inherits its folder's access list (see [`create_private_dir`]).
+/// it inherits its folder's owner-only access list (see [`create_private_dir`]).
 pub(crate) fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let mut opts = std::fs::OpenOptions::new();
@@ -523,9 +533,9 @@ fn expand_env_refs(value: &str, var: impl Fn(&str) -> Option<OsString>) -> OsStr
     out
 }
 
-/// The `PATH` that Windows gives a new session, read from the registry.
+/// The `PATH` that Windows gives a new session, and other values, read from the registry.
 #[cfg(windows)]
-mod registry {
+pub(crate) mod registry {
     use std::ffi::{OsStr, OsString};
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS};
@@ -541,6 +551,13 @@ mod registry {
         let system = string_value(HKEY_LOCAL_MACHINE, SYSTEM_ENVIRONMENT, "Path").unwrap_or_default();
         let user = string_value(HKEY_CURRENT_USER, "Environment", "Path").unwrap_or_default();
         super::merge_paths(&[&system, &user], &[])
+    }
+
+    /// A string value under `HKEY_LOCAL_MACHINE` (`machine`) or `HKEY_CURRENT_USER`, `None` when
+    /// missing or unreadable (Windows build, WebView2 version for `steno doctor`).
+    pub(crate) fn read_string(machine: bool, key: &str, name: &str) -> Option<String> {
+        let root = if machine { HKEY_LOCAL_MACHINE } else { HKEY_CURRENT_USER };
+        string_value(root, key, name).map(|v| v.to_string_lossy().into_owned())
     }
 
     fn wide(s: &str) -> Vec<u16> {

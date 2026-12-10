@@ -448,6 +448,9 @@ jobs:
       - name: Test (core, CLI)
         env:
           CARGO_BUILD_WARNINGS: warn # the core's unit-test target, see above (#968)
+          # The tests expect the default language, French, as Linux runners give it (`C.UTF-8`);
+          # the Windows runner's locale is en-US, which Sténo now reads.
+          LANGUAGE: fr
         run: cargo test -p steno-core -p steno-cli --locked --no-fail-fast -- --skip agents::custom::tests
 
   # scripts/install.sh ships with each release to every new user (README): run it for real, as a new

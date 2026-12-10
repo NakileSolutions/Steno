@@ -9,8 +9,10 @@ pub(crate) fn lang_from_code(code: &str) -> &'static str {
 }
 
 /// System language, `fr` or `en`: on macOS the `LANGUAGE` variable (never set by Finder or
-/// Terminal: only on purpose), then the user's preferences, then `LANG`; elsewhere the language
-/// variables (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`).
+/// Terminal: only on purpose), then the user's preferences, then `LANG`; on Windows the language
+/// variables when one is set (on purpose: Windows sets none), then the user's locale
+/// (`GetUserDefaultLocaleName`); elsewhere the language variables (`LANGUAGE`, `LC_ALL`,
+/// `LC_MESSAGES`, `LANG`).
 pub(crate) fn system_lang() -> &'static str {
     static L: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
     L.get_or_init(|| {
@@ -25,7 +27,11 @@ pub(crate) fn system_lang() -> &'static str {
             };
             macos_lang(|k| std::env::var(k).ok(), preferences)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        {
+            windows_lang(|k| std::env::var(k).ok(), || crate::win32::user_locale_name().unwrap_or_default())
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
         {
             lang_from_env(|k| std::env::var(k).ok())
         }
@@ -52,7 +58,7 @@ pub(crate) fn macos_lang(get: impl Fn(&str) -> Option<String>, preferences: impl
 
 /// Langue d'après les variables de langue POSIX, dans l'ordre de priorité de gettext :
 /// `LANGUAGE` (liste « fr:en », première entrée), `LC_ALL`, `LC_MESSAGES`, `LANG`.
-#[cfg_attr(target_os = "macos", allow(dead_code, reason = "macOS reads the language from the system preferences"))]
+#[cfg_attr(any(target_os = "macos", windows), allow(dead_code, reason = "macOS and Windows read the language from the system preferences"))]
 pub(crate) fn lang_from_env(get: impl Fn(&str) -> Option<String>) -> &'static str {
     for key in ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"] {
         let v = get(key).unwrap_or_default();
@@ -61,4 +67,16 @@ pub(crate) fn lang_from_env(get: impl Fn(&str) -> Option<String>) -> &'static st
         }
     }
     lang_from_code("")
+}
+
+/// Language on Windows: the first language variable set (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`,
+/// `LANG`), else `locale`, the user's locale name (`fr-FR`, `en-US`).
+#[cfg_attr(not(windows), allow(dead_code, reason = "only Windows has a locale name to read"))]
+pub(crate) fn windows_lang(get: impl Fn(&str) -> Option<String>, locale: impl FnOnce() -> String) -> &'static str {
+    for key in ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Some(first) = first_language(&get(key).unwrap_or_default()) {
+            return lang_from_code(first);
+        }
+    }
+    lang_from_code(&locale())
 }

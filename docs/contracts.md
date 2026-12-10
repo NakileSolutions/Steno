@@ -27,7 +27,7 @@ File: `~/Library/Application Support/Steno/steno.db` on macOS,
 `~/.local/share/Steno/steno.db` on Linux, `%LOCALAPPDATA%\Steno\steno.db` on Windows (not
 supported yet, #946) (environment variable `STENO_HOME` to change the folder, used by the tests).
 Pragmas at every open: `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`.
-File permissions: `0600` (on Windows, the access list inherited from the user's profile). Migrations: `crates/steno-core/src/db/migrations/NNN_*.sql`,
+File permissions: `0600` (on Windows, the owner-only access list of the data folder: the user, `SYSTEM` and the administrators, protected from the parent folder and inherited by every file inside). Migrations: `crates/steno-core/src/db/migrations/NNN_*.sql`,
 applied by `rusqlite_migration` (`user_version`). A `VACUUM INTO` backup is made before any
 migration of a non-empty database.
 A database whose `user_version` is higher than the number of migrations this version knows
@@ -1409,7 +1409,7 @@ type RecordingImport = { id: string; file_name: string; title: string;
 | `delete_all_data` | — | `null` (deletes the meetings, projects, repositories, connectors, `backups/`, `runs/`, temporary audio, empties `logs/`, then `VACUUM` + `wal_checkpoint(TRUNCATE)`; settings kept; refused, before anything is deleted, while a meeting is being listened to: "stop listening before deleting everything"; error if another process keeps the WAL from being emptied) |
 | `set_unsaved_changes` | `on: boolean` | `null` (app, main window: its page has changes not saved yet, Settings; while it does, the window is not destroyed when left hidden; outside the app: nothing) |
 | `log_ui_error` | `message` | `null` (written to logs/steno.log) |
-| `get_permissions` | — | `{ microphone, system_audio, accessibility, calendar: "granted" \| "denied" \| "unknown", available: boolean, platform, sound_server, session, global_shortcuts, app_command }` (asks the sidecar for the state again; `available` = sidecar started; system fields, optional: `platform` `macos \| linux`, `sound_server` (« pipewire … », « pulseaudio 16.1 »…), `session` `x11 \| wayland`, `global_shortcuts` (registered global shortcuts), `app_command` (the app's command for desktop shortcuts, runtime key `app_shortcuts`)) |
+| `get_permissions` | — | `{ microphone, system_audio, accessibility, calendar: "granted" \| "denied" \| "unknown", available: boolean, platform, sound_server, session, global_shortcuts, app_command }` (asks the sidecar for the state again; `available` = sidecar started; system fields, optional: `platform` `macos \| linux \| windows \| other`, `sound_server` (« pipewire … », « pulseaudio 16.1 »…), `session` `x11 \| wayland`, `global_shortcuts` (registered global shortcuts), `app_command` (the app's command for desktop shortcuts, runtime key `app_shortcuts`)) |
 | `request_permission` | `kind: "microphone" \| "system_audio" \| "accessibility" \| "calendar"` | `null` (macOS prompt shown by the sidecar; no effect if already answered) |
 | `open_permission_settings` | `kind` | `null` (opens the permission's System Settings page; fixed addresses. Linux: sound settings — `gnome-control-center sound`, otherwise `pavucontrol` — for `microphone` and `system_audio`, an error for the others) |
 | `complete_onboarding` | — | `null` (assistant finished or skipped: it no longer opens again) |

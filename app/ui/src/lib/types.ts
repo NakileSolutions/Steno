@@ -484,7 +484,7 @@ export type Permissions = Record<PermissionKind, PermissionValue> & {
   /** Capture audio démarrée : état à jour, demandes possibles. */
   available: boolean;
   /** Système du cœur (absent d'un cœur plus ancien). */
-  platform?: 'macos' | 'linux' | 'other';
+  platform?: 'macos' | 'linux' | 'windows' | 'other';
   /** Linux : serveur son joignable (« PulseAudio (on PipeWire 1.0.5) »), `null` s'il est introuvable. */
   sound_server?: string | null;
   /** Session graphique : `wayland`, `x11`, `null` si inconnue. */

@@ -9,8 +9,10 @@ and the **cache folder**. `STENO_HOME` moves both (the cache becomes `$STENO_HOM
 | Cache folder | `~/Library/Caches/Steno/` | `~/.cache/Steno/` | `%LOCALAPPDATA%\Steno\cache\` |
 
 The data folder, the cache folder and their `runs/`, `backups/` and `logs/` folders are readable
-by your account only (mode 700). On Windows they keep the access list of your profile folder
-(your account, `SYSTEM` and the administrators), and stay out of the roaming `%APPDATA%`.
+by your account only (mode 700). On Windows they get an access list of their own, which every
+file inside inherits: your account, `SYSTEM` and the administrators, as your profile folder gives,
+even when `STENO_HOME` points elsewhere. A folder whose access list you already protected yourself
+is left as it is. They stay out of the roaming `%APPDATA%`.
 
 ## Data folder
 

@@ -288,6 +288,76 @@ fn linux_checks(core: &Core, v: &mut Vec<DoctorItem>) {
     });
 }
 
+/// Oldest Windows build with per-app audio capture (WASAPI process loopback, `docs/spikes.md` S6).
+#[cfg_attr(not(windows), allow(dead_code, reason = "only used by the Windows checks"))]
+const WINDOWS_MIN_BUILD: u32 = 20348;
+
+/// The Windows item, from the build number in the registry (`CurrentBuildNumber`).
+#[cfg_attr(not(windows), allow(dead_code, reason = "only used by the Windows checks"))]
+pub(crate) fn windows_build_item(build: Option<&str>) -> DoctorItem {
+    match build.and_then(|b| b.trim().parse::<u32>().ok()) {
+        Some(b) if b >= WINDOWS_MIN_BUILD => item("Windows", "ok", format!("build {b}"), None),
+        Some(b) => item(
+            "Windows",
+            "warn",
+            format!("build {b} : la capture du son par app demande la build {WINDOWS_MIN_BUILD} ou plus (Windows 11)"),
+            Some("Mettre à jour Windows."),
+        ),
+        None => item("Windows", "warn", "version inconnue", None),
+    }
+}
+
+/// The WebView2 item: the first version found of the runtime that shows the interface
+/// (`0.0.0.0` is what an uninstalled runtime leaves behind).
+#[cfg_attr(not(windows), allow(dead_code, reason = "only used by the Windows checks"))]
+pub(crate) fn webview2_item(versions: impl IntoIterator<Item = Option<String>>) -> DoctorItem {
+    match versions.into_iter().flatten().map(|v| v.trim().to_string()).find(|v| !v.is_empty() && v != "0.0.0.0") {
+        Some(v) => item("WebView2", "ok", v, None),
+        None => item(
+            "WebView2",
+            "error",
+            "runtime WebView2 absent : l'interface de Sténo ne peut pas s'afficher",
+            Some("Installer le runtime WebView2 « Evergreen » de Microsoft (https://developer.microsoft.com/microsoft-edge/webview2/)."),
+        ),
+    }
+}
+
+/// The audio sidecar item on Windows: `steno-audio.exe` found, or not shipped yet.
+#[cfg_attr(not(windows), allow(dead_code, reason = "only used by the Windows checks"))]
+pub(crate) fn windows_sidecar_item(found: Option<&std::path::Path>) -> DoctorItem {
+    match found {
+        Some(p) => item("Sidecar audio", "ok", p.display().to_string(), None),
+        None => item("Sidecar audio", "error", "steno-audio.exe introuvable : la capture audio n'est pas encore livrée sous Windows", None),
+    }
+}
+
+/// Windows checks: build, WebView2 runtime, watched call apps, audio sidecar.
+#[cfg(windows)]
+fn windows_checks(core: &Core, v: &mut Vec<DoctorItem>) {
+    use crate::paths::registry::read_string;
+    v.push(windows_build_item(read_string(true, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber").as_deref()));
+    // Where Microsoft documents the runtime's version (`pv`): per machine, then per user.
+    const CLIENT: &str = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+    v.push(webview2_item([
+        read_string(true, &format!(r"SOFTWARE\WOW6432Node\{CLIENT}"), "pv"),
+        read_string(true, &format!(r"SOFTWARE\{CLIENT}"), "pv"),
+        read_string(false, &format!(r"Software\{CLIENT}"), "pv"),
+    ]));
+    // The call app catalogue holds macOS and Linux identifiers only: nothing to look for yet.
+    v.push(item("Apps de visio", "warn", "pas encore de catalogue d'apps de visio pour Windows : aucun appel n'est détecté", None));
+    let mut candidates: Vec<std::path::PathBuf> = vec![];
+    if let Some(spec) = &core.inner.sidecar_spec {
+        candidates.push(spec.program.clone().into());
+    }
+    if let Some(dir) = std::env::current_exe().ok().as_deref().and_then(std::path::Path::parent) {
+        candidates.push(dir.join(crate::paths::exe_name("steno-audio")));
+    }
+    if let Ok(p) = crate::paths::resolve_program("steno-audio") {
+        candidates.push(p);
+    }
+    v.push(windows_sidecar_item(installed_sidecar(candidates).as_deref()));
+}
+
 /// One item per API key of the environment (`env`) that matters to the selected agent: the
 /// keys its launcher removes unless the settings allow them, or, for the custom command, which
 /// gets the whole environment, the keys known to switch a CLI to API billing.
@@ -703,9 +773,10 @@ fn system_items(core: &Core) -> Vec<DoctorItem> {
     }
     #[cfg(target_os = "linux")]
     linux_checks(core, &mut v);
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    windows_checks(core, &mut v);
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
-        // No system-specific check here yet (Windows: #964 follow-ups).
         let _ = core;
         v.push(item("Système", "warn", "système non pris en charge : capture audio indisponible (mode simulation possible)", None));
     }
@@ -771,6 +842,17 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
                     "Accessibilité",
                     "Réglages Système → Confidentialité et sécurité → Accessibilité → cocher Sténo (titre de la réunion Teams).",
                 ),
+            ]
+        } else if cfg!(windows) {
+            // Windows: the microphone is allowed for desktop apps in the privacy settings; an
+            // app's sound needs no permission.
+            &[
+                (
+                    "microphone",
+                    "Micro",
+                    "Paramètres Windows → Confidentialité et sécurité → Microphone → autoriser les applications de bureau à accéder au microphone.",
+                ),
+                ("system_audio", "Audio du système", "Vérifier la sortie audio choisie dans Paramètres Windows → Système → Son."),
             ]
         } else {
             // Linux : rien à autoriser ; un refus vient du serveur son ou d'un confinement.
@@ -884,7 +966,13 @@ mod tests {
     async fn system_checks_run_off_the_async_runtime() {
         let core = Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
         let items = run(&core, false).await;
-        let system = if cfg!(target_os = "macos") { "macOS" } else { "Système" };
+        let system = if cfg!(target_os = "macos") {
+            "macOS"
+        } else if cfg!(windows) {
+            "Windows"
+        } else {
+            "Système"
+        };
         assert!(items.iter().any(|i| i.name == system), "{items:?}");
         core.shutdown();
     }
@@ -954,6 +1042,29 @@ mod tests {
             Some("Debian GNU/Linux 12 (bookworm)")
         );
         assert_eq!(parse_os_release("ID=x\n"), None);
+    }
+
+    #[test]
+    fn windows_build_webview2_and_sidecar() {
+        let row = |i: DoctorItem| (i.status, i.message);
+        assert_eq!(row(windows_build_item(Some("26100"))), ("ok".into(), "build 26100".into()));
+        assert_eq!(row(windows_build_item(Some("20348"))).0, "ok");
+        let old = windows_build_item(Some("19045"));
+        assert_eq!(old.status, "warn");
+        assert!(old.message.contains("19045") && old.message.contains("20348"), "{}", old.message);
+        assert_eq!(row(windows_build_item(Some("x"))), ("warn".into(), "version inconnue".into()));
+        assert_eq!(row(windows_build_item(None)).0, "warn");
+        let en = crate::i18n_messages::localize("en", &old.message);
+        assert_eq!(en, "build 19045: per-app audio capture requires build 20348 or later (Windows 11)");
+
+        // The first version found; an uninstalled runtime leaves 0.0.0.0.
+        assert_eq!(row(webview2_item([None, Some("0.0.0.0".into()), Some("131.0.2903.70".into())])), ("ok".into(), "131.0.2903.70".into()));
+        let missing = webview2_item([None, Some(" ".into()), None]);
+        assert_eq!(missing.status, "error");
+        assert!(missing.fix.as_deref().is_some_and(|f| f.contains("webview2")), "{:?}", missing.fix);
+
+        assert_eq!(row(windows_sidecar_item(Some(std::path::Path::new("steno-audio.exe")))), ("ok".into(), "steno-audio.exe".into()));
+        assert_eq!(windows_sidecar_item(None).status, "error");
     }
 
     #[test]

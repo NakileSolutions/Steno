@@ -1,6 +1,6 @@
 use super::agent::TierChoice;
 use super::audio::{default_call_apps, is_browser_bundle, linux_call_apps, macos_call_apps, too_broad_bundle};
-use super::locale::{lang_from_code, lang_from_env, macos_lang};
+use super::locale::{lang_from_code, lang_from_env, macos_lang, windows_lang};
 use super::team::PERSONAL_FIELDS;
 use super::voice::default_verbs;
 use super::*;
@@ -593,6 +593,21 @@ fn macos_language_order() {
     assert_eq!(macos_lang(env(&[("LANG", "de_DE.UTF-8")]), String::new), "en");
     assert_eq!(macos_lang(env(&[]), String::new), "fr");
     assert_eq!(macos_lang(env(&[("LANGUAGE", "fr")]), || panic!("the preferences are not read")), "fr");
+}
+
+/// Windows: a language variable set on purpose (Windows sets none) wins over the user's locale.
+#[test]
+fn windows_language_order() {
+    let env =
+        |vars: &'static [(&'static str, &'static str)]| move |k: &str| vars.iter().find(|(name, _)| *name == k).map(|(_, v)| v.to_string());
+    assert_eq!(windows_lang(env(&[]), || "fr-FR".into()), "fr");
+    assert_eq!(windows_lang(env(&[]), || "fr-CA".into()), "fr");
+    assert_eq!(windows_lang(env(&[]), || "en-US".into()), "en");
+    assert_eq!(windows_lang(env(&[]), || "de-DE".into()), "en");
+    assert_eq!(windows_lang(env(&[]), String::new), "fr", "no locale: the default language");
+    assert_eq!(windows_lang(env(&[("LANG", "en_US.UTF-8")]), || "fr-FR".into()), "en");
+    assert_eq!(windows_lang(env(&[("LANGUAGE", "fr")]), || panic!("the locale is not read")), "fr");
+    assert_eq!(windows_lang(env(&[("LC_ALL", " ")]), || "en-GB".into()), "en", "a blank variable is not set");
 }
 
 #[test]

@@ -43,7 +43,18 @@ fn open_recording(path: &Path, write: bool) -> std::io::Result<File> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW);
     }
-    options.open(path)
+    #[cfg(windows)]
+    {
+        // Windows has no `O_NOFOLLOW`: `FILE_FLAG_OPEN_REPARSE_POINT` opens a link itself instead
+        // of its target, and the link is then refused below, as `O_NOFOLLOW` refuses it (`ELOOP`).
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path)?;
+    if cfg!(windows) && file.metadata()?.file_type().is_symlink() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "a link, not one of the meeting's recordings"));
+    }
+    Ok(file)
 }
 
 /// Data bytes on disk and data bytes the header declares, for one of our recordings made of
@@ -311,7 +322,8 @@ mod tests {
         assert!(!has_readable_wav(&dir.path().join("missing.wav")));
     }
 
-    #[cfg(unix)]
+    /// Windows: creating a symbolic link needs developer mode or an administrator, which CI's
+    /// runners have.
     #[test]
     fn a_linked_recording_is_not_rewritten() {
         let dir = tempfile::tempdir().unwrap();
@@ -319,7 +331,10 @@ mod tests {
         let bytes = [header(0).as_slice(), &[1, 0, 2]].concat();
         std::fs::write(&elsewhere, &bytes).unwrap();
         let them = dir.path().join("them.wav");
+        #[cfg(unix)]
         std::os::unix::fs::symlink(&elsewhere, &them).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_file(&elsewhere, &them).unwrap();
         repair_interrupted_recordings(dir.path());
         assert_eq!(std::fs::read(&elsewhere).unwrap(), bytes);
         std::fs::write(&elsewhere, [header(2).as_slice(), &[1, 0]].concat()).unwrap();

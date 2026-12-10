@@ -247,7 +247,12 @@ fn total_ram_gb() -> Option<u32> {
     u32::try_from(bytes.div_ceil(1024 * 1024 * 1024)).ok()
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(windows)]
+fn total_ram_gb() -> Option<u32> {
+    u32::try_from(crate::win32::total_memory_bytes()?.div_ceil(1024 * 1024 * 1024)).ok()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn total_ram_gb() -> Option<u32> {
     None
 }
@@ -451,12 +456,20 @@ pub(crate) fn start_download(inner: std::sync::Arc<Inner>, id: &str) -> Result<L
 }
 
 /// Free space of the file system holding `dir`, from `df -Pk` (`None` when it cannot tell).
+#[cfg(not(windows))]
 fn available_bytes(dir: &Path) -> Option<u64> {
     let out = crate::paths::command("df").arg("-Pk").arg(dir).output().ok()?;
     parse_df(&String::from_utf8_lossy(&out.stdout))
 }
 
+/// Free space for this user on the volume holding `dir` (`None` when it cannot tell).
+#[cfg(windows)]
+fn available_bytes(dir: &Path) -> Option<u64> {
+    crate::win32::available_bytes(dir)
+}
+
 /// Available kilobytes of `df -Pk`'s second line (fourth column), in bytes.
+#[cfg(any(not(windows), test))]
 pub(crate) fn parse_df(text: &str) -> Option<u64> {
     let kb: u64 = text.lines().nth(1)?.split_whitespace().nth(3)?.parse().ok()?;
     Some(kb * 1024)

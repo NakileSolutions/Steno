@@ -82,12 +82,14 @@ pub struct AppShortcuts {
     pub command: String,
 }
 
-/// Système d'exploitation du cœur : `macos`, `linux` ou `other`.
+/// Système d'exploitation du cœur : `macos`, `linux`, `windows` ou `other`.
 pub(crate) fn platform() -> &'static str {
     if cfg!(target_os = "macos") {
         "macos"
     } else if cfg!(target_os = "linux") {
         "linux"
+    } else if cfg!(windows) {
+        "windows"
     } else {
         "other"
     }
