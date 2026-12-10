@@ -1,9 +1,9 @@
 <script lang="ts">
   // Extracts of a meeting or of a project (issue #947): each one's title or times, its first
   // sentences, a link to the transcript at its first sentence, and its menu (copy, save, share as a
-  // Sténo file, rename, delete). Keyboard: the link and the menu button are Tab stops; the menu
+  // Sténo file, export the audio when the meeting's is kept, rename, delete). Keyboard: the link and the menu button are Tab stops; the menu
   // follows the WAI-ARIA menu button pattern.
-  import type { Extract, Meeting } from '../types';
+  import type { Extract, Meeting, MeetingAudio } from '../types';
   import { href } from '../router.svelte';
   import { dayLabel } from '../format';
   import { t, tn } from '../i18n.svelte';
@@ -15,6 +15,7 @@
     extracts,
     showMeeting = false,
     meeting,
+    audioOf,
     onchanged,
   }: {
     extracts: Extract[];
@@ -22,6 +23,8 @@
     showMeeting?: boolean;
     /** The meeting of every extract, on a meeting page (says why one cannot be shared). */
     meeting?: Pick<Meeting, 'confidential' | 'status'>;
+    /** The kept audio of a meeting (D-004), when known: an extract's audio can be exported from it. */
+    audioOf?: (meetingId: string) => MeetingAudio | null;
     onchanged: () => void;
   } = $props();
 
@@ -43,7 +46,7 @@
       <div class="head row">
         <span class="ic" aria-hidden="true"><Icon name="flag" size={13} /></span>
         <a class="title grow ellipsis" href={href(extractRoute(e))} title={t('Ouvrir dans la transcription')}>{extractLabel(e)}</a>
-        <Menu icon="dots" items={extractMenu(e, onchanged, meeting)} title={t('Actions sur l’extrait « {name} »', { name: extractLabel(e) })} />
+        <Menu icon="dots" items={extractMenu(e, onchanged, meeting, audioOf?.(e.meeting_id) ?? null)} title={t('Actions sur l’extrait « {name} »', { name: extractLabel(e) })} />
       </div>
       <p class="meta faint small tnum">{meta(e)}</p>
       {#if e.sentences.length}

@@ -1513,6 +1513,18 @@ export function createMockBackend(): Backend {
       return typeof a.password === 'string' ? lockStenoFile(data, a.password) : data;
     },
     save_extract_file: () => null,
+    // As the core: refused without kept audio, for a confidential meeting, and when no sentence of the
+    // extract has audio. The fake backend writes nothing: it answers the name the app would propose.
+    save_extract_audio: (a) => {
+      const { view } = findExtract(a.id);
+      const s = find(view.meeting_id);
+      if (s.meeting.confidential) throw 'Réunion confidentielle : pas d’audio d’extrait.';
+      const audio = audioOf(view.meeting_id);
+      if (audio.state !== 'kept') throw 'L’audio de cette réunion n’est pas conservé sur cet ordinateur.';
+      if (!view.sentences.length) throw 'Ce passage n’est plus dans la transcription.';
+      if (view.sentences.every((x) => audio.no_audio.includes(x.segment_id))) throw 'Aucune phrase de cet extrait n’a d’audio sur cet ordinateur.';
+      return `${view.meeting_started_at.slice(0, 10)}-extrait-${view.id}.wav`;
+    },
     regenerate_report: (a) => {
       const s = find(a.id as string);
       if (s.meeting.confidential && !confidentialSummary()) throw 'Réunion confidentielle : aucun compte rendu n’est généré.';

@@ -131,3 +131,25 @@ pub(crate) async fn save_extract_file(
         .map_err(er)?;
     Ok(Some(path.display().to_string()))
 }
+
+/// The extract's audio, cut from its meeting's kept audio (D-004), written where the user chooses
+/// ("Save as…" window); the path, or `None` if cancelled. Refused before the window opens when the
+/// meeting keeps no audio, is confidential, or none of the extract's sentences has audio. The audio
+/// itself never goes through the API.
+#[tauri::command]
+pub(crate) async fn save_extract_audio(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    st: State<'_, AppState>,
+    id: i64,
+) -> R<Option<String>> {
+    main_window_only(&window)?;
+    let name = st.core.extract_audio_file_name(id).map_err(er)?;
+    let ext = name.rsplit_once('.').map(|(_, ext)| ext.to_string()).unwrap_or_default();
+    let title = steno_core::i18n::tr(st.core.settings().lang(), "Exporter l'audio de l'extrait", "Export the extract's audio");
+    let Some(path) = save_path(&app, title, name, "Audio", &ext).await? else { return Ok(None) };
+    let core = st.core.clone();
+    let target = path.clone();
+    tauri::async_runtime::spawn_blocking(move || core.write_extract_audio(id, &target)).await.map_err(|e| e.to_string())?.map_err(er)?;
+    Ok(Some(path.display().to_string()))
+}

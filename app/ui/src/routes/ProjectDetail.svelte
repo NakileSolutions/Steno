@@ -6,7 +6,7 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { api, onEvent, onResync, openExternal } from '../lib/api';
   import { router, setQuery, href, navigate } from '../lib/router.svelte';
-  import type { Request, Action, ActionCheck, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectJob, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings, Extract } from '../lib/types';
+  import type { Request, Action, ActionCheck, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectJob, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings, Extract, MeetingAudio } from '../lib/types';
   import { agentName } from '../lib/agents';
   import { dayLabel, duration, relDay, shortDate, time, upcomingDay } from '../lib/format';
   import { byStart, groupByDay, isOverdue } from '../lib/group';
@@ -49,6 +49,8 @@
   let actions = $state<Action[]>([]);
   let decisions = $state<Decision[]>([]);
   let extracts = $state.raw<Extract[]>([]);
+  /** Kept audio of the extracts' meetings (D-004): an extract's audio can be exported from it. */
+  let extractAudio = $state.raw<Record<string, MeetingAudio | null>>({});
   let templates = $state<ReportTemplate[]>([]);
   let defaultTemplate = $state('standard');
   let unassigned = $state<MeetingSummary[]>([]);
@@ -97,6 +99,14 @@
   // an older project.
   let loadSeq = 0;
   let saveSeq = 0;
+
+  /** The kept audio of each meeting with an extract (few of them), for the extracts' audio export. */
+  async function loadExtractAudio(list: Extract[], seq: number) {
+    const ids = [...new Set(list.map((e) => e.meeting_id))];
+    const found = await Promise.all(ids.map((mid) => api.getMeetingAudio(mid).catch(() => null)));
+    if (seq === loadSeq) extractAudio = Object.fromEntries(ids.map((mid, i) => [mid, found[i] ?? null]));
+  }
+
   /** The project and what meetings and reports change: on opening, after a save and on the core's
    * events. What only changes elsewhere (settings, templates, repositories, connectors) is read by
    * `loadConfig`, not here. */
@@ -127,6 +137,7 @@
       actions = acts;
       decisions = decs;
       extracts = exs ?? [];
+      void loadExtractAudio(extracts, mine);
       unassigned = free.filter((m) => m.status !== 'live');
       unassignedRows = free.length;
       unassignedMore = free.length === freeRows;
@@ -986,7 +997,7 @@
         {/if}
       {:else if tab === 'extracts'}
         {#if extracts.length}
-          <ExtractList {extracts} showMeeting onchanged={load} />
+          <ExtractList {extracts} showMeeting audioOf={(mid) => extractAudio[mid] ?? null} onchanged={load} />
         {:else}
           <div class="empty"><Icon name="flag" size={24} stroke={1.5} /><p>{t('Aucun extrait dans ce projet.')}</p>
             <p class="small faint">{t('Dans la transcription d’une réunion, « Choisir un passage » garde des phrases comme extrait ; un moment marqué aussi, depuis les notes.')}</p></div>

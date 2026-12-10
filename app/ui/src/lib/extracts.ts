@@ -1,10 +1,11 @@
 // Extracts of a meeting (issue #947, docs/contracts.md §5): a passage of the transcript, or the
 // passage around a marked moment, saved to keep or pass on. Nothing leaves the computer by
 // itself: the user copies an extract, or saves it as a text, Markdown or `.steno` file and hands
-// it to whom they like.
+// it to whom they like. When its meeting's audio is kept (D-004), the user may also export the
+// passage's audio, in the app only: never in the `.steno` file, never through the API.
 
-import { api, isTauri } from './api';
-import type { Extract, Meeting } from './types';
+import { api, isHttp, isTauri } from './api';
+import type { Extract, Meeting, MeetingAudio } from './types';
 import type { MenuItem } from './components/Menu.svelte';
 import { confirmDialog, copyText, downloadBase64, downloadText, promptDialog, slug, toast, toastError } from './ui.svelte';
 import { offset } from './format';
@@ -91,6 +92,41 @@ export async function saveExtractFile(e: Extract, password?: string): Promise<st
   return name;
 }
 
+/**
+ * Why the extract's audio cannot be exported, or `null` when it can: the meeting's audio must be
+ * kept (never for a confidential meeting), and at least one of its sentences must have audio
+ * (not merged from a received file). The audio is written by the app's "Save as…" window only.
+ */
+export function extractAudioBlocked(
+  e: Extract,
+  audio: MeetingAudio | null | undefined,
+  meeting?: Pick<Meeting, 'confidential'>,
+): string | null {
+  if (isHttp) return t('Seulement dans l’application Sténo.');
+  if (meeting?.confidential) return t('Réunion confidentielle : son audio n’est jamais conservé.');
+  if (!audio || audio.meeting_id !== e.meeting_id || audio.state !== 'kept') return t('L’audio de cette réunion n’est pas conservé sur cet ordinateur.');
+  if (!e.sentences.length) return t('Ce passage n’est plus dans la transcription.');
+  if (e.sentences.every((s) => audio.no_audio.includes(s.segment_id))) return t('Aucune phrase de cet extrait n’a d’audio sur cet ordinateur.');
+  return null;
+}
+
+/** Extension of the kept audio's format, as the exported file will have it. */
+export function audioExtension(audio: MeetingAudio | null | undefined): string {
+  if (audio?.mime === 'audio/mp4') return '.m4a';
+  if (audio?.mime === 'audio/ogg') return '.ogg';
+  return audio?.mime === 'audio/wav' ? '.wav' : '';
+}
+
+/** Exports the extract's audio: the app's "Save as…" window, then the core cuts it from the kept audio. */
+async function saveAudio(e: Extract): Promise<void> {
+  try {
+    const where = await api.saveExtractAudio(e.id);
+    if (where) toast(t('Enregistré : {file}', { file: where.split(/[\\/]/).pop() ?? '' }));
+  } catch (err) {
+    toastError(err);
+  }
+}
+
 /** Asks for a new title or comment; `onChanged` once saved. */
 export async function renameExtract(e: Extract, onChanged: () => void): Promise<void> {
   const title = await promptDialog({
@@ -127,12 +163,19 @@ export async function deleteExtract(e: Extract, onChanged: () => void): Promise<
 }
 
 /**
- * The actions of an extract's menu: copy (text, Markdown), save (text, Markdown, `.steno`),
+ * The actions of an extract's menu: copy (text, Markdown), save (text, Markdown, `.steno`, audio),
  * rename, delete. `meeting`: its meeting when known, to say why it cannot be shared as a file.
+ * `audio`: its meeting's kept audio, when known (otherwise the audio export says it is not kept).
  */
-export function extractMenu(e: Extract, onChanged: () => void, meeting?: Pick<Meeting, 'confidential' | 'status'>): MenuItem[] {
+export function extractMenu(
+  e: Extract,
+  onChanged: () => void,
+  meeting?: Pick<Meeting, 'confidential' | 'status'>,
+  audio?: MeetingAudio | null,
+): MenuItem[] {
   const blocked = meeting ? shareBlocked(meeting) : null;
   const empty = !e.sentences.length;
+  const noAudio = extractAudioBlocked(e, audio, meeting);
   return [
     { label: t('Copier le texte'), icon: 'copy', action: () => copy(e, 'txt') },
     { label: t('Copier en Markdown'), icon: 'copy', action: () => copy(e, 'markdown') },
@@ -145,6 +188,14 @@ export function extractMenu(e: Extract, onChanged: () => void, meeting?: Pick<Me
       action: () => void (stenoFiles.shareExtract = e),
       disabled: !!blocked || empty,
       title: blocked ?? (empty ? t('Ce passage n’est plus dans la transcription.') : t('Pour une personne qui utilise Sténo : elle l’ouvre comme une courte réunion.')),
+    },
+    {
+      label: t('Exporter l’audio…'),
+      icon: 'speaker',
+      hint: audioExtension(audio) || undefined,
+      action: () => saveAudio(e),
+      disabled: !!noAudio,
+      title: noAudio ?? t('Le passage tel qu’il a été dit, depuis l’audio conservé sur cet ordinateur (sans les apartés).'),
     },
     { label: t('Renommer…'), icon: 'pencil', action: () => renameExtract(e, onChanged), separatorBefore: true },
     { label: t('Supprimer…'), icon: 'trash', action: () => deleteExtract(e, onChanged) },

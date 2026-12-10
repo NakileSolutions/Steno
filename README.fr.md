@@ -186,8 +186,11 @@ propose un message à coller dans le chat de l'appel. Détails dans
   trouve par leur titre. Chacun se copie ou s'enregistre en texte avec sa ligne de contexte
   (« Comité hebdomadaire, 12 mars 2026, 10:42–10:44 »), en Markdown, ou en fichier `.steno` (une
   courte réunion qui ne contient que ses phrases, protégeable par un mot de passe ; le
-  destinataire l'ouvre comme tout fichier de réunion), se renomme ou se supprime. Un extrait
-  pointe vers ses phrases au lieu de les copier : une phrase retranscrite ou un intervenant
+  destinataire l'ouvre comme tout fichier de réunion), se renomme ou se supprime. Quand l'audio
+  de la réunion est conservé sur cet ordinateur, « Exporter l'audio… » enregistre aussi le passage
+  en court fichier audio (`.m4a` sur macOS, `.ogg` sur Linux), seulement à votre demande et là où
+  vous le choisissez : les apartés n'y sont jamais, et il n'est jamais mis dans le fichier `.steno`.
+  Un extrait pointe vers ses phrases au lieu de les copier : une phrase retranscrite ou un intervenant
   renommé s'y voit. Supprimer une réunion ou la rendre confidentielle supprime ses extraits, et
   une réunion confidentielle n'en a aucun. Rien n'est envoyé nulle part : vous transmettez
   vous-même le texte ou le fichier.

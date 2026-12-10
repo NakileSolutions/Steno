@@ -1333,6 +1333,7 @@ type RecordingImport = { id: string; file_name: string; title: string;
 | `save_extract` | `id: number, format: "txt" \| "markdown"` | `string \| null` (app: "Save as…" window — default name `<date>-<meeting title slug>-extrait-<HHMM>.txt\|md`, `extract` in English — then the file written by the core; the path, or null if cancelled or outside the app) |
 | `export_extract_file` | `id: number, password?: string` | `string`: the extract as a `.steno` file, in base64 ("`.steno` files", Extract files below), protected by `password` when one is given. Gives the extract its share id the first time. Refused for an unknown extract, one whose passage is no longer in the transcript, a confidential meeting (also when it becomes so while the file is written), a planned or live one, and a password of fewer than 8 or more than 1,024 characters (checked first) |
 | `save_extract_file` | `id: number, password?: string` | `string \| null` (app: "Save as…" window — default name `<date>-<meeting title slug>-extrait-<HHMM>.steno` (`extract` in English), `.steno` filter — then the file written by the core, the same as `export_extract_file`'s, with the same refusals checked once the path is chosen, a password's length before the window opens; the path, or null if cancelled or outside the app) |
+| `save_extract_audio` | `id: number` | `string \| null` (app only: "Save as…" window — default name `<date>-<meeting title slug>-extrait-<HHMM>.m4a` on macOS, `.ogg` on Linux, `extract` in English — then the extract's audio written by the core: "Audio of an extract" below; the path, or null if cancelled or outside the app). Refused before the window opens, and again once the audio is cut: an unknown extract, a confidential meeting (« réunion confidentielle : pas d'audio d'extrait »), a meeting whose audio is not kept (« l'audio de cette réunion n'est pas conservé sur cet ordinateur »), an extract whose passage is no longer in the transcript, or whose sentences all lack audio (« aucune phrase de cet extrait n'a d'audio sur cet ordinateur »). The audio itself never goes through the API: `steno serve` answers `null` |
 | `regenerate_report` | `id` | `null` (a summary waiting for the agent's quota starts at once instead of being queued twice) |
 | `get_meeting_context` | `id` | `MeetingContext` `{meeting_id, resumable_until, text, template, files: ContextFile[], report_at, inherited_template, inherited_source, series?, series_title?, series_project_id?}` (without the documents' text; `resumable_until`: UTC time until which `resume_stopped_meeting` accepts this meeting, else `null`; `report_at`: UTC time when writing starts if it is still waiting; without a format of its own, `inherited_template` is the project's format (`inherited_source = "project"`), else the last meeting with the same title's (`"title"`); `series`: calendar series of the recurring event the meeting comes from, its title, and the project the series is linked to; `quota`: `QuotaWait {kind: "report" \| "correlate", agent, until}` when the summary or the correlation waits for the agent's quota, `until` being the next try in UTC, `report_at` is then `null`; `in_progress: ("report" \| "correlate")[]`: the summary and the correlation being written or queued to start now, not those waiting for `report_at` or `quota`; `report` also while a summary asked for waits for the diarization (the report tab shows them in progress whatever tab was open when they were asked); `failure`: `JobFailure {kind: "report" \| "correlate", error}` when the meeting's last summary or correlation failed, `error` in the user's language (500 characters at most), `null` once a newer one is queued). A `steno://meetings` follows the end of every summary and correlation, whatever the outcome |
 | `set_meeting_context` | `id, text, template?` | `MeetingContext` (`template`: a format's id, `null` = the settings' default format) |
@@ -1495,6 +1496,21 @@ for the meeting being listened to.
 - **Playback**: a sentence at `t` (seconds, `Segment.t0`) plays from `t` minus the cut time before
   it. A `.steno` file merged into the meeting (#562) never brings audio: its sentences are on the
   meeting's clock and play the meeting's own audio.
+
+- **Audio of an extract** (#947, `save_extract_audio`): only when the user asks, written where they
+  choose, never by itself, never in the extract's `.steno` file, an export, the MCP server or the
+  API's data. It covers the extract's time range, from its first sentence's `t0` to its last
+  sentence's `t1` with 0.25 s on each side, mapped onto the kept file like playback (minus the cut
+  time before each end): asides are already cut from the kept audio, so they are never in it. The
+  time of every sentence listed in `no_audio` inside that range (merged from a received file, or
+  outside the kept audio) is **cut out**, so the file never plays the wrong speech for a sentence;
+  those sentences do not count for the range, and an extract made only of them is refused. Only
+  the range is written, in the kept audio's format: on macOS `/usr/bin/avconvert` copies one piece
+  without encoding it again (several pieces: each cut by `avconvert`, decoded by
+  `/usr/bin/afconvert`, joined and encoded again as AAC); on Linux the first of `ffmpeg`,
+  `gst-launch-1.0` and `opusdec` decodes the range (stopped after it), and the kept audio's encoder
+  writes it as Opus. The pieces go to a private folder in the system's temporary folder, removed at
+  once. Refused for a confidential meeting even if one had kept audio (it never does, D-004).
 
 ### `.steno` files
 

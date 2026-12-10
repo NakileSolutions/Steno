@@ -14,7 +14,7 @@
   import { t, tn } from '../../lib/i18n.svelte';
   import { SegmentDeletes } from '../../lib/segmentDeletes.svelte';
   import { transcriptLang } from '../../lib/contentLang.svelte';
-  import { canPlay, hasNoAudio, playFrom } from '../../lib/audioPlayer.svelte';
+  import { canPlay, hasNoAudio, playFrom, player } from '../../lib/audioPlayer.svelte';
   import ExtractList from '../../lib/components/ExtractList.svelte';
   import { MAX_EXTRACT_TITLE, extractLabel } from '../../lib/extracts';
 
@@ -318,7 +318,7 @@
   {#if extracts.length}
     <section class="extracts-sec" aria-labelledby="extracts-title">
       <h3 id="extracts-title" class="label">{t('Extraits')} <span class="faint tnum">{extracts.length}</span></h3>
-      <ExtractList {extracts} meeting={m} onchanged={loadExtracts} />
+      <ExtractList {extracts} meeting={m} audioOf={(id) => (player.audio?.meeting_id === id ? player.audio : null)} onchanged={loadExtracts} />
     </section>
   {/if}
 

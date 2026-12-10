@@ -171,7 +171,10 @@ offers a message to paste into the call chat. Details in [Privacy](#privacy) and
   Each one can be copied or saved as text with its context line ("Weekly committee, 12 March 2026,
   10:42–10:44"), as Markdown, or as a `.steno` file (a short meeting holding only its sentences,
   optionally protected by a password; the recipient opens it like any meeting file), renamed or
-  deleted. An extract points at its sentences rather than copying them: a retranscribed sentence
+  deleted. When the meeting's audio is kept on this computer, "Export the audio…" also saves the
+  passage as a short audio file (`.m4a` on macOS, `.ogg` on Linux), only when you ask and where
+  you choose: asides are never in it, and it is never put in the `.steno` file. An extract points
+  at its sentences rather than copying them: a retranscribed sentence
   or a renamed speaker shows in it. Deleting a meeting or making it confidential deletes its
   extracts, and a confidential meeting has none. Nothing is sent anywhere: you pass the text or
   the file on yourself.

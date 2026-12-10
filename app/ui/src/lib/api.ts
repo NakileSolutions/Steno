@@ -424,6 +424,8 @@ export const api = {
   exportExtractFile: (id: number, password?: string) => call<string>('export_extract_file', { id, ...(password ? { password } : {}) }),
   /** App: "Save as…" window, then the extract's `.steno` file written by the core; the path, or null if cancelled. */
   saveExtractFile: (id: number, password?: string) => call<string | null>('save_extract_file', { id, ...(password ? { password } : {}) }),
+  /** App: "Save as…" window, then the extract's audio cut from its meeting's kept audio by the core; the path, or null if cancelled (and outside the app). */
+  saveExtractAudio: (id: number) => call<string | null>('save_extract_audio', { id }),
   regenerateReport: (id: string) => call<null>('regenerate_report', { id }),
 
   // Contexte, documents et format du compte rendu

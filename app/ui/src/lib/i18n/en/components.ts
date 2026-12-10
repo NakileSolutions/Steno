@@ -444,6 +444,14 @@ const en: Record<string, string> = {
   'Extrait copié.': 'Extract copied.',
   'Extrait supprimé.': 'Extract deleted.',
   'Pour une personne qui utilise Sténo : elle l’ouvre comme une courte réunion.': 'For someone who uses Sténo: they open it as a short meeting.',
+  // Audio of an extract (#947).
+  'Exporter l’audio…': 'Export the audio…',
+  'Le passage tel qu’il a été dit, depuis l’audio conservé sur cet ordinateur (sans les apartés).':
+    'The passage as it was said, from the audio kept on this computer (without the asides).',
+  'Seulement dans l’application Sténo.': 'Only in the Sténo app.',
+  'Réunion confidentielle : son audio n’est jamais conservé.': 'Confidential meeting: its audio is never kept.',
+  'L’audio de cette réunion n’est pas conservé sur cet ordinateur.': 'This meeting’s audio is not kept on this computer.',
+  'Aucune phrase de cet extrait n’a d’audio sur cet ordinateur.': 'No sentence of this extract has audio on this computer.',
   'Renommer l’extrait': 'Rename the extract',
   'Renommer…': 'Rename…',
   'Supprimer l’extrait ?': 'Delete the extract?',

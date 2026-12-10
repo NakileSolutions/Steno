@@ -536,6 +536,7 @@ pub fn run() {
             commands::save_extract,
             commands::export_extract_file,
             commands::save_extract_file,
+            commands::save_extract_audio,
             commands::update_note,
             commands::delete_note,
             commands::regenerate_report,

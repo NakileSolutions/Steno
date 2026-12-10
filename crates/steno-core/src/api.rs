@@ -45,6 +45,7 @@ pub const COMMANDS: &[&str] = &[
     "save_extract",
     "export_extract_file",
     "save_extract_file",
+    "save_extract_audio",
     "regenerate_report",
     "correlate",
     "export_meeting",
@@ -526,12 +527,14 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
             ok(blocking(move || crate::share::archive::decode_base64(&data).and_then(import)).await?.map_err(e)?)
         }
         // Save dialog, printing and showing the main window: app only (the web UI downloads
-        // the file, calls `window.print()` or navigates by itself).
+        // the file, calls `window.print()` or navigates by itself). An extract's audio is never
+        // sent through the API (D-004): only the app's "Save as…" window writes it.
         "save_export"
         | "save_meeting_file"
         | "save_selection_archive"
         | "save_extract"
         | "save_extract_file"
+        | "save_extract_audio"
         | "print_window"
         | "open_main"
         | "set_unsaved_changes" => ok(Value::Null),
