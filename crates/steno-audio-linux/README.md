@@ -93,6 +93,24 @@ asset replaced upstream is refused (`model_missing`) instead of silently install
 `sherpa-onnx.sha256` (one line per version and architecture): after a `sherpa-onnx` upgrade, add
 the new archives' `sha256sum` there.
 
+## Recording import (`transcribe_file`)
+
+The core starts a second `steno-audio` process per import and sends it `transcribe_file`. The file
+is decoded with [symphonia](https://github.com/pdeljanov/Symphonia) (pure Rust, MPL-2.0): WAV,
+AIFF, CAF, MP3, AAC and ALAC in MP4/M4A/MOV, FLAC, Vorbis in Ogg and Matroska/WebM. Limits:
+
+- **Opus** (Ogg, WebM) and ALAC inside a `.mov` are not decoded natively: they go through an
+  installed `ffmpeg`, which the core finds (`paths::resolve_program`) and passes to the sidecar in
+  `STENO_FFMPEG`; the sidecar never looks it up itself. Without it the import fails with « install
+  ffmpeg to import Opus files ». The `.deb` does not depend on ffmpeg (Tauri's package settings
+  have no `Suggests`, and `Recommends` would install it for everyone): `sudo apt install ffmpeg`.
+- DRM-protected files (iTunes `drms` / `sinf` boxes) answer `file_protected`.
+- Transcription uses Canary 180M Flash for French, English, Spanish and German, otherwise
+  Parakeet; diarization reads the whole decoded 16 kHz WAV into memory (about 230 MB per hour of audio).
+
+The decoded WAV lives in the core's temporary folder and is deleted at the end, also on
+cancellation (`cancel_file`).
+
 ## Options and variables
 
 ```

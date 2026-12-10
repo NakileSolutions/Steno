@@ -6,7 +6,7 @@ use super::*;
 use steno_protocol::{AudioDevice, CalendarAttendee, SidecarCommand, SidecarEvent, WatchApp};
 
 /// Number of `SidecarCommand` variants: `command_index` stops compiling when one is added.
-const COMMAND_VARIANTS: usize = 17;
+const COMMAND_VARIANTS: usize = 19;
 
 fn command_index(c: &SidecarCommand) -> usize {
     match c {
@@ -27,11 +27,13 @@ fn command_index(c: &SidecarCommand) -> usize {
         SidecarCommand::RequestPermission { .. } => 14,
         SidecarCommand::CalendarEvents { .. } => 15,
         SidecarCommand::Shutdown => 16,
+        SidecarCommand::TranscribeFile { .. } => 17,
+        SidecarCommand::CancelFile { .. } => 18,
     }
 }
 
 /// Number of `Outgoing` variants: `outgoing_index` stops compiling when one is added.
-const OUTGOING_VARIANTS: usize = 12;
+const OUTGOING_VARIANTS: usize = 15;
 
 fn outgoing_index(o: &Outgoing) -> usize {
     match o {
@@ -47,6 +49,9 @@ fn outgoing_index(o: &Outgoing) -> usize {
         Outgoing::Calendar { .. } => 9,
         Outgoing::Retranscription { .. } => 10,
         Outgoing::Error { .. } => 11,
+        Outgoing::FileProgress { .. } => 12,
+        Outgoing::FileSegment { .. } => 13,
+        Outgoing::FileDone { .. } => 14,
     }
 }
 
@@ -162,6 +167,25 @@ fn commands() -> Vec<(SidecarCommand, Command)> {
         ),
         (SidecarCommand::CalendarEvents { from: None, to: None }, Command::CalendarEvents { from: None, to: None }),
         (SidecarCommand::Shutdown, Command::Shutdown),
+        (
+            SidecarCommand::TranscribeFile {
+                request_id: "import-1".into(),
+                file: "/tmp/enregistrements/atelier nova.m4a".into(),
+                audio_dir: "/tmp/steno/import-1".into(),
+                language: "fr".into(),
+                vocabulary: strings(&["Nova", " Nova "]),
+                diarize: true,
+            },
+            Command::TranscribeFile(FileRequest {
+                request_id: "import-1".into(),
+                file: "/tmp/enregistrements/atelier nova.m4a".into(),
+                audio_dir: "/tmp/steno/import-1".into(),
+                language: "fr".into(),
+                vocabulary: strings(&["Nova"]),
+                diarize: true,
+            }),
+        ),
+        (SidecarCommand::CancelFile { request_id: "import-1".into() }, Command::CancelFile { request_id: "import-1".into() }),
     ];
     // Every duration the core may ask for is recorded as is: the core clamps to the same bounds.
     for seconds in [WAKE_TEST_SECONDS.0, 8, WAKE_TEST_SECONDS.1] {
@@ -274,6 +298,25 @@ fn events() -> Vec<(Outgoing, SidecarEvent)> {
             SidecarEvent::Retranscription { meeting_id: "m1".into(), items },
         ),
     ];
+    for (stage, done) in steno_protocol::FILE_STAGES.iter().zip([0.0, 301.256, 612.5]) {
+        v.push((
+            Outgoing::FileProgress { request_id: "import-1".into(), stage, done, total: 612.5 },
+            SidecarEvent::FileProgress {
+                request_id: "import-1".into(),
+                stage: (*stage).into(),
+                done: (done * 100.0f64).round() / 100.0,
+                total: 612.5,
+            },
+        ));
+    }
+    v.push((
+        Outgoing::FileSegment { request_id: "import-1".into(), t0: 1.254, t1: 4.5, text: "On valide la date.".into() },
+        SidecarEvent::FileSegment { request_id: "import-1".into(), t0: 1.25, t1: 4.5, text: "On valide la date.".into() },
+    ));
+    v.push((
+        Outgoing::FileDone { request_id: "import-1".into(), duration: 612.5, turns: turns_for_file() },
+        SidecarEvent::FileDone { request_id: "import-1".into(), duration: 612.5, turns: turns_for_file() },
+    ));
     for (state, name) in [(CaptureState::Listening, "listening"), (CaptureState::Paused, "paused"), (CaptureState::Stopped, "stopped")] {
         v.push((Outgoing::State(state), SidecarEvent::State { state: name.into() }));
     }
@@ -290,6 +333,12 @@ fn events() -> Vec<(Outgoing, SidecarEvent)> {
         ErrorCode::DiarizeFailed,
         ErrorCode::RetranscribeFailed,
         ErrorCode::WakeTestFailed,
+        ErrorCode::FileUnsupported,
+        ErrorCode::FileDamaged,
+        ErrorCode::FileProtected,
+        ErrorCode::FileEmpty,
+        ErrorCode::FileFailed,
+        ErrorCode::FileCancelled,
     ] {
         v.push((
             Outgoing::Error { code, message: "Micro débranché.".into(), recoverable: true },
@@ -297,6 +346,10 @@ fn events() -> Vec<(Outgoing, SidecarEvent)> {
         ));
     }
     v
+}
+
+fn turns_for_file() -> Vec<Turn> {
+    vec![Turn { t0: 1.0, t1: 4.75, speaker: "S1".into() }, Turn { t0: 5.0, t1: 9.5, speaker: "S2".into() }]
 }
 
 #[test]

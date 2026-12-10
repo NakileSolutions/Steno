@@ -16,6 +16,9 @@
 {"cmd":"diarize","meeting_id":"2026-11-26-daily","audio_dir":"/tmp/steno/2026-11-26-daily"}
 {"cmd":"diarize","meeting_id":"2026-11-27-atelier","audio_dir":"/tmp/steno/2026-11-27-atelier","file":"me.wav"}
 {"cmd":"retranscribe","meeting_id":"2026-11-26-daily","audio_dir":"/tmp/steno/2026-11-26-daily","language":"fr","vocabulary":["Hublot"],"items":[{"id":12,"file":"them.wav","t0":3.5,"t1":7.25},{"id":13,"file":"me.wav","t0":8.0,"t1":11.0}]}
+{"cmd":"transcribe_file","request_id":"import-7f3a","file":"/tmp/enregistrements/atelier nova.m4a","audio_dir":"/tmp/steno/import-7f3a","language":"fr","vocabulary":["Hublot"],"diarize":true}
+{"cmd":"transcribe_file","request_id":"import-8b21","file":"/tmp/enregistrements/memo.ogg","audio_dir":"/tmp/steno/import-8b21","language":"en","vocabulary":[],"diarize":false}
+{"cmd":"cancel_file","request_id":"import-7f3a"}
 {"cmd":"permissions"}
 {"cmd":"request_permission","kind":"system_audio"}
 {"cmd":"calendar_events","from":"2026-11-26T00:00:00+01:00","to":"2026-12-03T00:00:00+01:00"}

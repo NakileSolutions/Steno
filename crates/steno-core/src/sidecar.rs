@@ -18,7 +18,7 @@ const MAX_LINE_BYTES: usize = 1024 * 1024;
 /// Longest line of the sidecar's log copied to steno.log, in characters.
 const MAX_LOG_LINE_CHARS: usize = 2_000;
 /// Longest sentence kept, in characters: the limit of a `.steno` file's sentences.
-const MAX_SENTENCE_CHARS: usize = 20_000;
+pub(crate) const MAX_SENTENCE_CHARS: usize = 20_000;
 /// Longest speaker label made from the speaker the sidecar recognized (`Eux-3`), in characters.
 const MAX_SPEAKER_LABEL_CHARS: usize = 60;
 /// Longest call-window title kept, in characters.
@@ -50,6 +50,12 @@ pub(crate) fn checked(ev: SidecarEvent) -> SidecarEvent {
             SidecarEvent::Segment { ts, t0, t1, channel, text: block(&text, MAX_SENTENCE_CHARS), private, speaker }
         }
         SidecarEvent::WakeTest { text } => SidecarEvent::WakeTest { text: block(&text, MAX_SENTENCE_CHARS) },
+        SidecarEvent::FileSegment { request_id, t0, t1, text } => {
+            SidecarEvent::FileSegment { request_id, t0, t1, text: block(&text, MAX_SENTENCE_CHARS) }
+        }
+        SidecarEvent::FileProgress { request_id, stage, done, total } => {
+            SidecarEvent::FileProgress { request_id, stage: single_line(&stage, MAX_NAME_CHARS), done, total }
+        }
         SidecarEvent::Retranscription { meeting_id, items } => SidecarEvent::Retranscription {
             meeting_id,
             items: items.into_iter().map(|i| RetranscribedItem { text: block(&i.text, MAX_SENTENCE_CHARS), ..i }).collect(),
@@ -216,8 +222,18 @@ pub(crate) struct SidecarProcess {
 impl SidecarProcess {
     /// Lance le sidecar. `program` + `args` ; renvoie le processus et le flux d'événements.
     pub(crate) fn spawn(program: &str, args: &[String]) -> Result<(SidecarProcess, mpsc::UnboundedReceiver<SidecarEvent>)> {
+        Self::spawn_with_env(program, args, &[])
+    }
+
+    /// [`Self::spawn`] with extra environment variables for the sidecar.
+    pub(crate) fn spawn_with_env(
+        program: &str,
+        args: &[String],
+        envs: &[(&str, String)],
+    ) -> Result<(SidecarProcess, mpsc::UnboundedReceiver<SidecarEvent>)> {
         let mut child = crate::paths::async_command(program)
             .args(args)
+            .envs(envs.iter().map(|(k, v)| (*k, v.as_str())))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

@@ -75,6 +75,48 @@ fn calendar_reply(calendar: &[Value], from: Option<&str>, to: Option<&str>) -> V
 const MAX_REPLAY_BYTES: u64 = 16 * 1024 * 1024;
 
 /// `speed` : facteur d'accélération (0 = aussi vite que possible).
+/// Answers `transcribe_file` as a sidecar would, without reading the recording's sound: the file's
+/// sentences (asides left out) become the recording's, a speaker per channel. A missing file ends
+/// with `file_failed`, a file named `*damaged*` with `file_damaged` (for tests).
+fn transcribe_file(c: &Value, events: &[Value]) {
+    let id = c.get("request_id").cloned().unwrap_or(Value::Null);
+    let file = c.get("file").and_then(|f| f.as_str()).unwrap_or("");
+    let error = |code: steno_protocol::ErrorCode, message: &str| {
+        emit(&json!({"type": "error", "code": code.as_str(), "message": message, "recoverable": true}));
+    };
+    if !Path::new(file).is_file() {
+        return error(steno_protocol::ErrorCode::FileFailed, "Fichier introuvable.");
+    }
+    if file.contains("damaged") {
+        return error(steno_protocol::ErrorCode::FileDamaged, "Fichier endommagé ou incomplet.");
+    }
+    let sentences: Vec<&Value> =
+        events.iter().filter(|e| is_type(e, "segment") && !e.get("private").and_then(|p| p.as_bool()).unwrap_or(false)).collect();
+    let total = sentences.iter().filter_map(|s| s.get("t1").and_then(|t| t.as_f64())).fold(0.0, f64::max);
+    let progress =
+        |stage: &str, done: f64| emit(&json!({"type": "file_progress", "request_id": id, "stage": stage, "done": done, "total": total}));
+    progress("decode", 0.0);
+    progress("decode", total);
+    progress("transcribe", 0.0);
+    let mut turns = vec![];
+    for s in &sentences {
+        let (t0, t1) = (s.get("t0").cloned().unwrap_or(json!(0.0)), s.get("t1").cloned().unwrap_or(json!(0.0)));
+        emit(&json!({"type": "file_segment", "request_id": id, "t0": t0, "t1": t1, "text": s.get("text").cloned().unwrap_or_default()}));
+        let speaker = if s.get("channel").and_then(|c| c.as_str()) == Some("me") { "S1" } else { "S2" };
+        turns.push(json!({"t0": t0, "t1": t1, "speaker": speaker}));
+    }
+    progress("transcribe", total);
+    let diarize = c.get("diarize").and_then(|d| d.as_bool()).unwrap_or(false);
+    if diarize && !sentences.is_empty() {
+        progress("diarize", 0.0);
+        progress("diarize", total);
+    }
+    if !diarize {
+        turns.clear();
+    }
+    emit(&json!({"type": "file_done", "request_id": id, "duration": total, "turns": turns}));
+}
+
 pub(crate) fn run(file: &Path, speed: f64, exit_at_end: bool) -> Result<()> {
     // Read with a bound: the size a file declares says nothing of a device or a pipe.
     let bytes = steno_core::read_bounded_file(file, MAX_REPLAY_BYTES).with_context(|| format!("lecture de {}", file.display()))?;
@@ -142,6 +184,10 @@ pub(crate) fn run(file: &Path, speed: f64, exit_at_end: bool) -> Result<()> {
             "calendar_events" => {
                 emit(&calendar_reply(&calendar, c.get("from").and_then(|x| x.as_str()), c.get("to").and_then(|x| x.as_str())));
             }
+            "transcribe_file" => transcribe_file(c, &events),
+            // A replayed import is over before a cancel can reach it.
+            "cancel_file" => emit(&json!({"type": "error", "code": steno_protocol::ErrorCode::FileCancelled.as_str(),
+                                          "message": "Transcription du fichier annulée.", "recoverable": true})),
             "permissions" | "request_permission" => emit(&permissions),
             "shutdown" => return false,
             _ => emit(&json!({"type": "error", "code": "bad_command", "message": c.to_string(), "recoverable": true})),

@@ -162,7 +162,11 @@ impl Session {
                     });
                 }
             }
-            SidecarEvent::Unknown => {}
+            // A recording import runs in a sidecar of its own (`recording_import`): never this one.
+            SidecarEvent::FileProgress { .. }
+            | SidecarEvent::FileSegment { .. }
+            | SidecarEvent::FileDone { .. }
+            | SidecarEvent::Unknown => {}
         }
     }
 

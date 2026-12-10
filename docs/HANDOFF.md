@@ -95,6 +95,20 @@ Key points:
 
 ## 4. What is done and verified
 
+**Import of a recording (#945)**: an audio or video file becomes a meeting (import window in the
+Meetings window, drag and drop, `steno import <file>`). A dedicated sidecar process per import
+(`transcribe_file` / `cancel_file`, `file_progress` / `file_segment` / `file_done`): macOS decodes
+with AVFoundation, Linux with symphonia (Opus and ALAC-in-MOV through an installed `ffmpeg`), both
+to a temporary 16 kHz WAV read in 30 s excerpts, then final model and diarization; the core
+writes the meeting in one transaction. Refused while a meeting is being listened to (app or CLI).
+Temporary folders of imports whose process died are swept at start-up. Tests: `recording_import::tests`, `db::recordings`,
+`inbound::recording`, Linux `media::` / `filejob::`, Swift `FileTranscriberTests` /
+`ControllerFileTests`, CLI `a_recording_is_imported_as_a_meeting`, Vitest `recording-import`,
+Playwright `importer un enregistrement`. **To check on a Mac**: a real import from the app (second
+sidecar process while listening is off, Canary on the GPU, a long video), the drag and drop, TCC
+untouched (no microphone access is asked). Linux diarization loads the whole decoded WAV into memory
+(about 230 MB per hour).
+
 **Linux port (Debian / Ubuntu)**: sidecar `crates/steno-audio-linux` (see its README for
 the tests performed: simulated call on PulseAudio, echo cancellation, microphone unplugged,
 sound server restart, full chain with `steno serve`), core and app adapted

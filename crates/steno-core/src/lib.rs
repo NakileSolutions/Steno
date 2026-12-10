@@ -34,6 +34,7 @@ pub mod policy;
 pub(crate) mod project_status;
 pub(crate) mod prompts;
 pub mod quota;
+pub mod recording_import;
 pub mod report;
 pub mod settings;
 pub mod share;

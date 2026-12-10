@@ -34,6 +34,19 @@ pub const PERMISSION_KINDS: [&str; 4] = ["microphone", "system_audio", "accessib
 /// Recordings of a meeting that `diarize` and `retranscribe` may read in `audio_dir`.
 pub const AUDIO_FILES: [&str; 2] = ["them.wav", "me.wav"];
 
+/// Stages of a `transcribe_file`, in order, as `file_progress.stage` names them: decoding the file,
+/// transcribing its sentences, identifying its speakers.
+pub const FILE_STAGES: [&str; 3] = ["decode", "transcribe", "diarize"];
+
+/// Name of the temporary decoded audio (16 kHz mono WAV) a `transcribe_file` writes in its
+/// `audio_dir`.
+pub const DECODED_FILE: &str = "decoded.wav";
+
+/// Environment variable the core sets on a recording import's sidecar: the absolute path of an
+/// installed `ffmpeg`, found by the core (`paths::resolve_program`). The Linux sidecar sends what its
+/// own decoder cannot read (Opus…) through it; unset, those formats answer `file_unsupported`.
+pub const FFMPEG_ENV: &str = "STENO_FFMPEG";
+
 /// Bounds of `start.silence_ms`, inclusive: a sidecar clamps the value into them.
 pub const SILENCE_RANGE: (u32, u32) = (300, 3000);
 
@@ -222,6 +235,7 @@ mod tests {
     #[test]
     fn bounds_are_ordered() {
         assert!(SILENCE_RANGE.0 < SILENCE_RANGE.1);
+        assert!(!AUDIO_FILES.contains(&DECODED_FILE), "the decoded file never takes the name of a meeting recording");
         assert!(WAKE_TEST_SECONDS.0 >= 1 && WAKE_TEST_SECONDS.0 < WAKE_TEST_SECONDS.1);
     }
 }

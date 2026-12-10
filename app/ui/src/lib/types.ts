@@ -855,6 +855,35 @@ export type LocalModelStatus = {
   catalog_overridden: boolean;
 };
 
+/** An audio or video file before its import (`inspect_recording`): only its name, size and dates are read. */
+export type RecordingPreview = {
+  /** Absolute, links resolved. */
+  path: string;
+  file_name: string;
+  size: number;
+  /** From the file name. */
+  title: string;
+  /** The file's creation date, local time; `null` when the system does not tell. */
+  started_at: string | null;
+};
+
+/** The recording import in progress, or the last one since the app started. */
+export type RecordingImport = {
+  id: string;
+  file_name: string;
+  title: string;
+  state: 'running' | 'done' | 'failed' | 'cancelled';
+  stage: 'starting' | 'decode' | 'transcribe' | 'diarize' | 'saving';
+  /** Seconds of the file done in this stage, and its length (0 while unknown). */
+  done: number;
+  total: number;
+  sentences: number;
+  confidential: boolean;
+  meeting_id: string | null;
+  /** Why it failed, in the settings' language. */
+  error: string | null;
+};
+
 // --- Événements ---
 
 export type EventMap = {
@@ -868,6 +897,7 @@ export type EventMap = {
   'steno://navigate': { route: string };
   'steno://settings': Settings;
   'steno://local-model': LocalDownload;
+  'steno://recording-import': RecordingImport;
   /** `.steno` files received from the OS wait for the main window (`take_opened_files`). */
   'steno://opened-files': null;
   /** The user stopped listening: the window after the stop waits (`take_stop_prompt`). */

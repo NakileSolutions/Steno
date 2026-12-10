@@ -53,6 +53,18 @@ enum ErrorCode: String, Codable, Equatable {
     case retranscribeFailed = "retranscribe_failed"
     /// A `wake_test` command failed (microphone or recognizer unavailable, transcription error).
     case wakeTestFailed = "wake_test_failed"
+    /// `transcribe_file`: no decoder for this file's format or codec.
+    case fileUnsupported = "file_unsupported"
+    /// `transcribe_file`: the file is damaged or truncated.
+    case fileDamaged = "file_damaged"
+    /// `transcribe_file`: the audio is protected (DRM).
+    case fileProtected = "file_protected"
+    /// `transcribe_file`: no audio track, or none long enough.
+    case fileEmpty = "file_empty"
+    /// `transcribe_file` failed for another reason (models, disk, processing).
+    case fileFailed = "file_failed"
+    /// `transcribe_file` stopped by `cancel_file`.
+    case fileCancelled = "file_cancelled"
 }
 
 struct SegmentPayload: Equatable {
@@ -169,6 +181,13 @@ enum OutgoingMessage: Equatable {
     case calendar(events: [CalendarEvent])
     /// Phrases retranscrites en fin de réunion (celles qui ne figurent pas gardent le direct).
     case retranscription(meetingId: String, items: [RetranscribedItem])
+    /// Progress of a `transcribe_file`: `done` of `total` seconds through `stage` (`decode`,
+    /// `transcribe`, `diarize`).
+    case fileProgress(requestId: String, stage: FileStage, done: Double, total: Double)
+    /// A sentence of a `transcribe_file`, in seconds from the start of the file.
+    case fileSegment(requestId: String, t0: Double, t1: Double, text: String)
+    /// End of a `transcribe_file`: the file's length and its speaker turns.
+    case fileDone(requestId: String, duration: Double, turns: [DiarizationTurn])
     case error(code: ErrorCode, message: String, recoverable: Bool)
 }
 
@@ -187,6 +206,8 @@ extension OutgoingMessage: Encodable {
         case inputs, outputs
         case state
         case meetingId = "meeting_id"
+        case requestId = "request_id"
+        case stage, done, total, duration
         case turns, items
         case code, message, recoverable
     }
@@ -259,6 +280,26 @@ extension OutgoingMessage: Encodable {
             try c.encode(meetingId, forKey: .meetingId)
             try c.encode(items, forKey: .items)
 
+        case let .fileProgress(requestId, stage, done, total):
+            try c.encode("file_progress", forKey: .type)
+            try c.encode(requestId, forKey: .requestId)
+            try c.encode(stage.rawValue, forKey: .stage)
+            try c.encode(JSONNumber.round(done, decimals: 2), forKey: .done)
+            try c.encode(JSONNumber.round(total, decimals: 2), forKey: .total)
+
+        case let .fileSegment(requestId, t0, t1, text):
+            try c.encode("file_segment", forKey: .type)
+            try c.encode(requestId, forKey: .requestId)
+            try c.encode(JSONNumber.round(t0, decimals: 2), forKey: .t0)
+            try c.encode(JSONNumber.round(t1, decimals: 2), forKey: .t1)
+            try c.encode(text, forKey: .text)
+
+        case let .fileDone(requestId, duration, turns):
+            try c.encode("file_done", forKey: .type)
+            try c.encode(requestId, forKey: .requestId)
+            try c.encode(JSONNumber.round(duration, decimals: 2), forKey: .duration)
+            try c.encode(turns, forKey: .turns)
+
         case let .error(code, message, recoverable):
             try c.encode("error", forKey: .type)
             try c.encode(code, forKey: .code)
@@ -323,6 +364,10 @@ enum Command: Equatable {
     case diarize(meetingId: String, audioDir: String, file: String = "them.wav")
     /// Retranscription de fin de réunion, langue imposée (`fr`…).
     case retranscribe(meetingId: String, audioDir: String, language: String, vocabulary: [String], items: [RetranscribeItem])
+    /// Transcribes an existing audio or video file (`docs/contracts.md` §2, "Recording import").
+    case transcribeFile(FileTranscriptionRequest)
+    /// Stops the transcription of a file.
+    case cancelFile(requestId: String)
     case permissions
     /// Événements du calendrier entre deux instants (ISO 8601 ; défaut : maintenant → +7 jours).
     case calendarEvents(from: Date?, to: Date?)
@@ -491,6 +536,31 @@ enum CommandParser {
                     return .failure(.invalidField(command: cmd, field: "items"))
                 }
                 return .success(.retranscribe(meetingId: id, audioDir: dir, language: lang, vocabulary: p.vocabulary ?? [], items: items))
+
+            case "transcribe_file":
+                let p = try decoder.decode(TranscribeFilePayload.self, from: data)
+                guard let id = p.requestId, !id.isEmpty else {
+                    return .failure(.invalidField(command: cmd, field: "request_id"))
+                }
+                guard let file = p.file, file.hasPrefix("/") else {
+                    return .failure(.invalidField(command: cmd, field: "file"))
+                }
+                guard let dir = p.audioDir, dir.hasPrefix("/") else {
+                    return .failure(.invalidField(command: cmd, field: "audio_dir"))
+                }
+                guard let lang = p.language?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !lang.isEmpty else {
+                    return .failure(.invalidField(command: cmd, field: "language"))
+                }
+                return .success(.transcribeFile(FileTranscriptionRequest(
+                    requestId: id, file: file, audioDir: dir, language: lang,
+                    vocabulary: uniqueTrimmed(p.vocabulary ?? []), diarize: p.diarize ?? false)))
+
+            case "cancel_file":
+                let p = try decoder.decode(CancelFilePayload.self, from: data)
+                guard let id = p.requestId, !id.isEmpty else {
+                    return .failure(.invalidField(command: cmd, field: "request_id"))
+                }
+                return .success(.cancelFile(requestId: id))
 
             case "permissions":
                 return .success(.permissions)
@@ -669,6 +739,30 @@ enum CommandParser {
             case meetingId = "meeting_id"
             case audioDir = "audio_dir"
             case language, vocabulary, items
+        }
+    }
+
+    private struct TranscribeFilePayload: Decodable {
+        let requestId: String?
+        let file: String?
+        let audioDir: String?
+        let language: String?
+        let vocabulary: [String]?
+        let diarize: Bool?
+
+        enum CodingKeys: String, CodingKey {
+            case requestId = "request_id"
+            case file
+            case audioDir = "audio_dir"
+            case language, vocabulary, diarize
+        }
+    }
+
+    private struct CancelFilePayload: Decodable {
+        let requestId: String?
+
+        enum CodingKeys: String, CodingKey {
+            case requestId = "request_id"
         }
     }
 

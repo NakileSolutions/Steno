@@ -106,6 +106,8 @@ pub enum CoreEvent {
     SettingsChanged(Box<crate::settings::Settings>),
     /// Download of the local summary model: progress, check, end.
     LocalModel(crate::local_model::Download),
+    /// Recording import: progress, then its end (`crate::recording_import`).
+    RecordingImport(crate::recording_import::RecordingImport),
 }
 
 impl CoreEvent {
@@ -127,6 +129,7 @@ impl CoreEvent {
             CoreEvent::Update(u) => ("steno://update", serde_json::to_value(u).ok()?),
             CoreEvent::SettingsChanged(s) => ("steno://settings", serde_json::to_value(s).ok()?),
             CoreEvent::LocalModel(d) => ("steno://local-model", serde_json::to_value(d).ok()?),
+            CoreEvent::RecordingImport(r) => ("steno://recording-import", serde_json::to_value(r).ok()?),
             CoreEvent::Notify { .. } | CoreEvent::CommandDetected { .. } => return None,
         })
     }

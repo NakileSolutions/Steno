@@ -11,6 +11,7 @@ import type {
   ImportOutcome, MeetingImport, Report, ReportRef, SharePreview, BulkOutcome,
   LeftOutMeeting, ProjectFileExport, ProjectFilePreview, ProjectImportOutcome, MergeCandidate, MergeOutcome,
   ArchiveFileOutcome, ArchiveFilePreview, ArchiveImportOutcome, ArchivePreview, SelectionArchive, SelectionShare,
+  RecordingImport, RecordingPreview,
 } from './types';
 import {
   LIVE_SCRIPT, TEAMS_TITLE, defaultSettings, iso, nextIds, seedAgents, seedAudioDevices, seedConnectors,
@@ -331,6 +332,27 @@ export function createMockBackend(): Backend {
   const localModels = seedLocalModels();
   const installedModels = new Set<string>();
   let localDownload: LocalDownload | null = null;
+  // Recording import: the one running or the last one, and its simulated progress.
+  let recording: RecordingImport | null = null;
+  let recordingTimer: ReturnType<typeof setInterval> | null = null;
+  const RECORDING_EXTENSIONS = ['wav', 'wave', 'mp3', 'm4a', 'm4b', 'aac', 'mp4', 'm4v', 'mov', 'ogg', 'oga', 'opus', 'flac', 'aif', 'aiff', 'caf', 'webm', 'mkv'];
+  /** A recording path checked as the core does (`inbound::recording`): absolute, a known extension. */
+  const checkedRecording = (path: unknown): { path: string; name: string } => {
+    const p = String(path ?? '').trim();
+    if (!p.startsWith('/')) throw 'Chemin de l’enregistrement invalide.';
+    const name = p.split('/').pop() ?? '';
+    const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';
+    if (!RECORDING_EXTENSIONS.includes(ext)) throw 'Format de fichier non pris en charge.';
+    return { path: p, name };
+  };
+  const recordingTitle = (name: string) => name.replace(/\.[^.]*$/, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim() || 'Enregistrement importé';
+  /** The made-up sentences of an imported recording, two voices. */
+  const RECORDING_SENTENCES: [number, number, string, string][] = [
+    [1.2, 4.6, 'Eux-1', 'On commence par le planning du lot deux.'],
+    [5.0, 9.4, 'Eux-2', 'La recette glisse d’une semaine, le banc de test arrive lundi.'],
+    [10.1, 13.8, 'Eux-1', 'Alors on décale la démonstration au vendredi suivant.'],
+    [14.5, 18.0, 'Eux-2', 'Je préviens l’équipe Hublot cet après-midi.'],
+  ];
   let downloadTimer: ReturnType<typeof setInterval> | null = null;
   const localStatus = (): LocalModelStatus => ({
     active: localModels.some((m) => m.id === settings.agent.local_model) ? settings.agent.local_model : localModels[1].id,
@@ -1422,6 +1444,76 @@ export function createMockBackend(): Backend {
     // App only: the save window and the files the OS opens (the page downloads and picks files itself).
     save_meeting_file: () => null,
     take_opened_files: () => [],
+    pick_recording: () => '/home/demo/Enregistrements/Atelier_Hublot.m4a',
+    inspect_recording: (a) => {
+      const { path, name } = checkedRecording(a.path);
+      return { path, file_name: name, size: 18_400_000, title: recordingTitle(name), started_at: iso(new Date(Date.now() - 86_400_000)) } satisfies RecordingPreview;
+    },
+    import_recording: (a) => {
+      const { path, name } = checkedRecording(a.path);
+      if (live.meeting) throw 'Une réunion est en cours d’écoute : importez l’enregistrement une fois l’écoute arrêtée.';
+      if (recording?.state === 'running') throw 'Un enregistrement est déjà en cours d’import.';
+      const project = a.projectId ? findProject(Number(a.projectId)) : null;
+      if (project?.archived) throw 'Ce projet est archivé.';
+      const title = String(a.title ?? '').trim() || recordingTitle(name);
+      const startedAt = String(a.startedAt ?? '').trim() || iso(new Date(Date.now() - 86_400_000));
+      const confidential = !!a.confidential || !!project?.confidential;
+      const total = 612.5;
+      const r: RecordingImport = {
+        id: `import-${Date.now()}`, file_name: name, title, state: 'running', stage: 'starting', done: 0, total: 0,
+        sentences: 0, confidential, meeting_id: null, error: null,
+      };
+      recording = r;
+      // Simulated: decoding, transcription, voices, then the meeting; a file named « damaged » fails.
+      const steps: [RecordingImport['stage'], number][] = [['decode', 0], ['decode', total], ['transcribe', 0], ['transcribe', total / 2], ['transcribe', total], ['diarize', 0], ['diarize', total], ['saving', total]];
+      let step = 0;
+      recordingTimer = setInterval(() => {
+        if (recording !== r || r.state !== 'running') return;
+        if (/damaged|endommag/i.test(path) && step === 1) {
+          if (recordingTimer) clearInterval(recordingTimer);
+          r.state = 'failed';
+          r.error = 'Ce fichier est endommagé ou incomplet.';
+        } else if (step < steps.length) {
+          [r.stage, r.done] = steps[step];
+          r.total = total;
+          r.sentences = r.stage === 'decode' ? 0 : Math.round((RECORDING_SENTENCES.length * r.done) / total);
+          step++;
+        } else {
+          if (recordingTimer) clearInterval(recordingTimer);
+          const id = `${startedAt.slice(0, 10)}-rec-${Date.now()}`;
+          const meeting: Meeting = {
+            id, title, title_source: 'user', started_at: startedAt, ended_at: iso(new Date(new Date(startedAt).getTime() + total * 1000)),
+            status: 'done', confidential, agent_provider: null, correlation: 'auto', call_app: null, project_id: project?.id ?? null,
+          };
+          const at = (t: number) => iso(new Date(new Date(startedAt).getTime() + t * 1000));
+          meetings.unshift({
+            meeting, speakers: [{ label: 'Eux-1', display_name: null }, { label: 'Eux-2', display_name: null }], notes: [], requests: [], refs: [], drafts: [],
+            segments: RECORDING_SENTENCES.map(([t0, t1, speaker, text], i) => ({
+              id: nextIds.seg(), meeting_id: id, seq: i + 1, ts: at(t0), t0, t1, channel: 'them' as const, speaker, text, private: false, is_echo: false, request_id: null,
+            })),
+            reports: [], decisions: [], actions: [],
+          });
+          const context = String(a.context ?? '').trim();
+          if (context) ctxOf(id).text = context;
+          r.state = 'done';
+          r.meeting_id = id;
+          r.sentences = RECORDING_SENTENCES.length;
+          emit('steno://meetings', null);
+        }
+        emit('steno://recording-import', clone(r));
+      }, 120);
+      emit('steno://recording-import', clone(r));
+      return clone(r);
+    },
+    cancel_recording_import: (a) => {
+      if (recording && recording.id === a.id && recording.state === 'running') {
+        if (recordingTimer) clearInterval(recordingTimer);
+        recording.state = 'cancelled';
+        emit('steno://recording-import', clone(recording));
+      }
+      return null;
+    },
+    recording_import: () => (recording ? clone(recording) : null),
     open_meeting_file: () => {
       throw 'Ouvrir un fichier par son chemin : seulement dans l’app.';
     },

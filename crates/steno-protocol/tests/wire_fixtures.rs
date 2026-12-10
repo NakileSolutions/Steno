@@ -40,6 +40,8 @@ fn command_name(c: &SidecarCommand) -> &'static str {
         SidecarCommand::WakeTest { .. } => "wake_test",
         SidecarCommand::Diarize { .. } => "diarize",
         SidecarCommand::Retranscribe { .. } => "retranscribe",
+        SidecarCommand::TranscribeFile { .. } => "transcribe_file",
+        SidecarCommand::CancelFile { .. } => "cancel_file",
         SidecarCommand::Permissions => "permissions",
         SidecarCommand::RequestPermission { .. } => "request_permission",
         SidecarCommand::CalendarEvents { .. } => "calendar_events",
@@ -47,7 +49,7 @@ fn command_name(c: &SidecarCommand) -> &'static str {
     }
 }
 
-const ALL_COMMANDS: [&str; 17] = [
+const ALL_COMMANDS: [&str; 19] = [
     "watch",
     "start",
     "set_input",
@@ -61,6 +63,8 @@ const ALL_COMMANDS: [&str; 17] = [
     "wake_test",
     "diarize",
     "retranscribe",
+    "transcribe_file",
+    "cancel_file",
     "permissions",
     "request_permission",
     "calendar_events",
@@ -136,6 +140,20 @@ fn commands() -> Vec<SidecarCommand> {
                 RetranscribeItem { id: 13, file: s("me.wav"), t0: 8.0, t1: 11.0 },
             ],
         },
+        SidecarCommand::TranscribeFile {
+            request_id: s("import-7f3a"),
+            file: s("/tmp/enregistrements/atelier nova.m4a"),
+            audio_dir: s("/tmp/steno/import-7f3a"),
+            language: s("fr"),
+            vocabulary: vec![s("Hublot")],
+            diarize: true,
+        },
+        // Built from its JSON: the core always sends `vocabulary` and `diarize`, an older one may not.
+        serde_json::from_str(
+            r#"{"cmd":"transcribe_file","request_id":"import-8b21","file":"/tmp/enregistrements/memo.ogg","audio_dir":"/tmp/steno/import-8b21","language":"en"}"#,
+        )
+        .unwrap(),
+        SidecarCommand::CancelFile { request_id: s("import-7f3a") },
         SidecarCommand::Permissions,
         SidecarCommand::RequestPermission { kind: s("system_audio") },
         SidecarCommand::CalendarEvents { from: Some(s("2026-11-26T00:00:00+01:00")), to: Some(s("2026-12-03T00:00:00+01:00")) },
@@ -188,6 +206,9 @@ fn event_name(e: &SidecarEvent) -> Option<&'static str> {
         SidecarEvent::Diarization { .. } => "diarization",
         SidecarEvent::Calendar { .. } => "calendar",
         SidecarEvent::Retranscription { .. } => "retranscription",
+        SidecarEvent::FileProgress { .. } => "file_progress",
+        SidecarEvent::FileSegment { .. } => "file_segment",
+        SidecarEvent::FileDone { .. } => "file_done",
         SidecarEvent::Error { .. } => "error",
         // Read for older sidecars only; no sidecar sends them any more.
         SidecarEvent::TeamsCall { .. } | SidecarEvent::Unknown => return None,
@@ -294,6 +315,16 @@ fn expected_events() -> Vec<SidecarEvent> {
                 RetranscribedItem { id: 13, text: String::new() },
             ],
         },
+        SidecarEvent::FileProgress { request_id: s("import-7f3a"), stage: s("decode"), done: 0.0, total: 612.5 },
+        SidecarEvent::FileProgress { request_id: s("import-7f3a"), stage: s("transcribe"), done: 301.25, total: 612.5 },
+        SidecarEvent::FileProgress { request_id: s("import-7f3a"), stage: s("diarize"), done: 612.5, total: 612.5 },
+        SidecarEvent::FileSegment { request_id: s("import-7f3a"), t0: 1.25, t1: 4.5, text: s("On commence par le point sur Hublot.") },
+        SidecarEvent::FileDone {
+            request_id: s("import-7f3a"),
+            duration: 612.5,
+            turns: vec![Turn { t0: 1.0, t1: 4.75, speaker: s("S1") }, Turn { t0: 5.0, t1: 9.5, speaker: s("S2") }],
+        },
+        SidecarEvent::FileDone { request_id: s("import-8b21"), duration: 31.0, turns: vec![] },
         error("mic_denied", "Accès au micro refusé.", false),
         error("system_audio_denied", "Accès à l'audio du système refusé.", false),
         error("tap_failed", "Capture de l'app impossible.", true),
@@ -306,6 +337,12 @@ fn expected_events() -> Vec<SidecarEvent> {
         error("diarize_failed", "Diarisation impossible.", true),
         error("retranscribe_failed", "Retranscription impossible.", true),
         error("wake_test_failed", "Transcription du test impossible.", true),
+        error("file_unsupported", "Format de fichier non pris en charge.", true),
+        error("file_damaged", "Fichier endommagé ou incomplet.", true),
+        error("file_protected", "Fichier protégé (DRM).", true),
+        error("file_empty", "Aucune piste audio dans ce fichier.", true),
+        error("file_failed", "Transcription du fichier impossible.", true),
+        error("file_cancelled", "Transcription du fichier annulée.", true),
     ]
 }
 
@@ -335,6 +372,9 @@ fn the_core_reads_every_event_of_the_swift_sidecar() {
         "diarization",
         "calendar",
         "retranscription",
+        "file_progress",
+        "file_segment",
+        "file_done",
         "error",
     ]
     .into_iter()
@@ -353,7 +393,7 @@ fn the_core_reads_every_event_of_the_swift_sidecar() {
     assert_eq!(codes, known);
 }
 
-const ERROR_CODES: [ErrorCode; 12] = [
+const ERROR_CODES: [ErrorCode; 18] = [
     ErrorCode::MicDenied,
     ErrorCode::SystemAudioDenied,
     ErrorCode::TapFailed,
@@ -366,6 +406,12 @@ const ERROR_CODES: [ErrorCode; 12] = [
     ErrorCode::DiarizeFailed,
     ErrorCode::RetranscribeFailed,
     ErrorCode::WakeTestFailed,
+    ErrorCode::FileUnsupported,
+    ErrorCode::FileDamaged,
+    ErrorCode::FileProtected,
+    ErrorCode::FileEmpty,
+    ErrorCode::FileFailed,
+    ErrorCode::FileCancelled,
 ];
 
 /// No wildcard: a new code does not compile until it is listed here, then in [`ERROR_CODES`],
@@ -385,7 +431,13 @@ fn error_codes_are_all_listed() {
             | ErrorCode::BadCommand
             | ErrorCode::DiarizeFailed
             | ErrorCode::RetranscribeFailed
-            | ErrorCode::WakeTestFailed => {}
+            | ErrorCode::WakeTestFailed
+            | ErrorCode::FileUnsupported
+            | ErrorCode::FileDamaged
+            | ErrorCode::FileProtected
+            | ErrorCode::FileEmpty
+            | ErrorCode::FileFailed
+            | ErrorCode::FileCancelled => {}
         }
     }
 }

@@ -55,6 +55,14 @@ offers a message to paste into the call chat. Details in [Privacy](#privacy) and
 - **End-of-meeting re-transcription** with a more accurate model and a fixed language (the
   interface language by default): no more French/English mix from the live pass.
 - **Speakers**: identified at the end of the meeting ("Speaker 1, 2…"), and renamable.
+- **Import a recording**: an audio or video file (WAV, MP3, M4A/AAC, MP4/MOV, OGG/Opus, FLAC…)
+  becomes a meeting: "Import a recording…" in the Meetings window, or drop the file on it, or
+  `steno import <file>`. Title, date, project, confidentiality and context are asked first;
+  transcription runs on your computer in the project's language (otherwise the settings'), with
+  speakers told apart, and can be cancelled. Not while a meeting is being listened to: import
+  once listening has stopped. The file is neither copied nor changed, and no summary is written
+  until you ask. On Linux, Opus and a few other codecs need `ffmpeg` (`sudo apt install ffmpeg`;
+  the package does not install it). On macOS, FLAC in Ogg and WebM/Matroska are not supported.
 - **Voice commands**: "*Hey Sténo, search Datadog errors on ms-booking since yesterday*",
   recognized even mid-sentence, in French or English, or as an aside (hold ⌃⌥Space; on Linux,
   Ctrl+Alt+Space toggles). Short answer as a notification, full sourced answer in the app.
@@ -475,7 +483,7 @@ in the log (`RUST_LOG=debug`) and every other environment variable Sténo reads:
 | Window | Meetings (summary, transcript, requests, notes, context), Projects, Live, Search, Decisions & actions, Settings · zoom ⌘+ / ⌘− / ⌘0 (Linux: Ctrl) |
 | Voice | "*Hey Sténo, search / check / take a note / summarize / cancel…*", "*Hey Sténo, stop listening*" (French or English; wake word and verbs are configurable) |
 | Shortcuts | ⌃⌥S start/stop · ⌃⌥Space aside (hold) · ⌃⌥N quick note (Linux: Ctrl+Alt+…, or `steno-app --toggle / --aside / --note` bound in the desktop settings). A shortcut that cannot be registered (taken by another app, misspelled) is reported once by a notification and no longer shown in the menu |
-| CLI | `steno ask "what did we decide about the export?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--password-file <file>] [--out <dir>]` · `steno export-project <id> [--transcript] [--password-file <file>] [--out <dir>]` · `steno import <file>.steno [--project <id>] [--confidential] [--update] [--password-file <file>]` · `steno import <file>.steno --merge-into <meeting id>` · `steno export-selection --meetings <id>… | --projects <id>… --out <dir> [--transcript] [--password-file <file>]` · `steno import <file>.zip [--project <id>] [--confidential] [--update] [--password-file <file>]` · `steno meetings delete <id>… [--yes]` · `steno doctor` · `steno mcp` · `steno skill install` · every command: [`docs/cli.md`](docs/cli.md) |
+| CLI | `steno ask "what did we decide about the export?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--password-file <file>] [--out <dir>]` · `steno export-project <id> [--transcript] [--password-file <file>] [--out <dir>]` · `steno import <file>.steno [--project <id>] [--confidential] [--update] [--password-file <file>]` · `steno import <file>.steno --merge-into <meeting id>` · `steno export-selection --meetings <id>… | --projects <id>… --out <dir> [--transcript] [--password-file <file>]` · `steno import <file>.zip [--project <id>] [--confidential] [--update] [--password-file <file>]` · `steno import <recording> [--title <title>] [--date <date>] [--project <id or name>] [--confidential] [--context <text>]` · `steno meetings delete <id>… [--yes]` · `steno doctor` · `steno mcp` · `steno skill install` · every command: [`docs/cli.md`](docs/cli.md) |
 
 `steno ask` exits with 0 only when it printed an answer: 1 when there is none (agent failure,
 request cancelled, timed out), 3 when the request is refused by design (confidential meeting or

@@ -112,7 +112,7 @@ fn instant(t: &str) -> Option<jiff::Timestamp> {
 
 /// Whether the project `id`, which an import puts meetings in, is confidential; refused when it does
 /// not exist or is archived.
-fn open_project(t: &Transaction<'_>, id: i64) -> Result<bool> {
+pub(super) fn open_project(t: &Transaction<'_>, id: i64) -> Result<bool> {
     let (confidential, archived): (bool, bool) = t
         .query_row("SELECT confidential <> 0, archived <> 0 FROM projects WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?

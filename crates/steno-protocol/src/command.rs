@@ -75,6 +75,27 @@ pub enum SidecarCommand {
         vocabulary: Vec<String>,
         items: Vec<RetranscribeItem>,
     },
+    /// Transcribes an existing audio or video file (`docs/contracts.md` §2, "Recording import"):
+    /// decoded to 16 kHz mono into [`crate::DECODED_FILE`] in `audio_dir`, cut by voice detection,
+    /// transcribed with the end-of-meeting model in `language`, then diarized when `diarize`.
+    /// Answered by `file_progress`, `file_segment` and one `file_done` (or a `file_*` error).
+    TranscribeFile {
+        request_id: String,
+        /// Absolute path of the file to read (never written, never copied).
+        file: String,
+        /// Folder of the temporary decoded audio, created by the core and deleted by it.
+        audio_dir: String,
+        language: String,
+        #[serde(default)]
+        vocabulary: Vec<String>,
+        #[serde(default)]
+        diarize: bool,
+    },
+    /// Stops the transcription of a file: the sidecar answers `file_cancelled` and sends nothing
+    /// more for it.
+    CancelFile {
+        request_id: String,
+    },
     Permissions,
     /// Shows the system prompt of a permission (one of [`crate::PERMISSION_KINDS`]).
     RequestPermission {
@@ -108,6 +129,20 @@ mod tests {
         assert_eq!(serde_json::to_string(&d).unwrap(), r#"{"cmd":"diarize","meeting_id":"m","audio_dir":"/a"}"#);
         let c = SidecarCommand::CalendarEvents { from: None, to: None };
         assert_eq!(serde_json::to_string(&c).unwrap(), r#"{"cmd":"calendar_events"}"#);
+        let f = SidecarCommand::TranscribeFile {
+            request_id: "r1".into(),
+            file: "/rec/point.m4a".into(),
+            audio_dir: "/cache/import-r1".into(),
+            language: "fr".into(),
+            vocabulary: vec![],
+            diarize: true,
+        };
+        assert_eq!(
+            serde_json::to_string(&f).unwrap(),
+            r#"{"cmd":"transcribe_file","request_id":"r1","file":"/rec/point.m4a","audio_dir":"/cache/import-r1","language":"fr","vocabulary":[],"diarize":true}"#
+        );
+        let c = SidecarCommand::CancelFile { request_id: "r1".into() };
+        assert_eq!(serde_json::to_string(&c).unwrap(), r#"{"cmd":"cancel_file","request_id":"r1"}"#);
     }
 
     #[test]

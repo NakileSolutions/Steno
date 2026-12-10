@@ -38,6 +38,8 @@ final class WireFixtureTests: XCTestCase {
         case .wakeTest: return "wake_test"
         case .diarize: return "diarize"
         case .retranscribe: return "retranscribe"
+        case .transcribeFile: return "transcribe_file"
+        case .cancelFile: return "cancel_file"
         case .permissions: return "permissions"
         case .calendarEvents: return "calendar_events"
         case .requestPermission: return "request_permission"
@@ -95,6 +97,12 @@ final class WireFixtureTests: XCTestCase {
                           vocabulary: ["Hublot"],
                           items: [RetranscribeItem(id: 12, file: "them.wav", t0: 3.5, t1: 7.25),
                                   RetranscribeItem(id: 13, file: "me.wav", t0: 8, t1: 11)]),
+            .transcribeFile(FileTranscriptionRequest(requestId: "import-7f3a", file: "/tmp/enregistrements/atelier nova.m4a",
+                                                     audioDir: "/tmp/steno/import-7f3a", language: "fr",
+                                                     vocabulary: ["Hublot"], diarize: true)),
+            .transcribeFile(FileTranscriptionRequest(requestId: "import-8b21", file: "/tmp/enregistrements/memo.ogg",
+                                                     audioDir: "/tmp/steno/import-8b21", language: "en")),
+            .cancelFile(requestId: "import-7f3a"),
             .permissions,
             .requestPermission(.systemAudio),
             .calendarEvents(from: iso.date(from: "2026-11-26T00:00:00+01:00"), to: iso.date(from: "2026-12-03T00:00:00+01:00")),
@@ -112,7 +120,7 @@ final class WireFixtureTests: XCTestCase {
         }
         let all: Set<String> = [
             "watch", "start", "set_input", "devices", "play", "stop", "aside", "mute", "pause", "resume",
-            "wake_test", "diarize", "retranscribe", "permissions", "calendar_events", "request_permission", "shutdown",
+            "wake_test", "diarize", "retranscribe", "transcribe_file", "cancel_file", "permissions", "calendar_events", "request_permission", "shutdown",
         ]
         XCTAssertEqual(Set(expected.map(commandName)), all, "every command is in commands.jsonl")
     }
@@ -133,6 +141,9 @@ final class WireFixtureTests: XCTestCase {
         case .diarization: return "diarization"
         case .calendar: return "calendar"
         case .retranscription: return "retranscription"
+        case .fileProgress: return "file_progress"
+        case .fileSegment: return "file_segment"
+        case .fileDone: return "file_done"
         case .error: return "error"
         }
     }
@@ -152,6 +163,12 @@ final class WireFixtureTests: XCTestCase {
         case .diarizeFailed: return "diarize_failed"
         case .retranscribeFailed: return "retranscribe_failed"
         case .wakeTestFailed: return "wake_test_failed"
+        case .fileUnsupported: return "file_unsupported"
+        case .fileDamaged: return "file_damaged"
+        case .fileProtected: return "file_protected"
+        case .fileEmpty: return "file_empty"
+        case .fileFailed: return "file_failed"
+        case .fileCancelled: return "file_cancelled"
         }
     }
 
@@ -201,6 +218,15 @@ final class WireFixtureTests: XCTestCase {
                 RetranscribedItem(id: 12, text: "On livre le module vendredi."),
                 RetranscribedItem(id: 13, text: ""),
             ]),
+            .fileProgress(requestId: "import-7f3a", stage: .decode, done: 0, total: 612.5),
+            .fileProgress(requestId: "import-7f3a", stage: .transcribe, done: 301.25, total: 612.5),
+            .fileProgress(requestId: "import-7f3a", stage: .diarize, done: 612.5, total: 612.5),
+            .fileSegment(requestId: "import-7f3a", t0: 1.25, t1: 4.5, text: "On commence par le point sur Hublot."),
+            .fileDone(requestId: "import-7f3a", duration: 612.5, turns: [
+                DiarizationTurn(t0: 1, t1: 4.75, speaker: "S1"),
+                DiarizationTurn(t0: 5, t1: 9.5, speaker: "S2"),
+            ]),
+            .fileDone(requestId: "import-8b21", duration: 31, turns: []),
             .error(code: .micDenied, message: "Accès au micro refusé.", recoverable: false),
             .error(code: .systemAudioDenied, message: "Accès à l'audio du système refusé.", recoverable: false),
             .error(code: .tapFailed, message: "Capture de l'app impossible.", recoverable: true),
@@ -213,6 +239,12 @@ final class WireFixtureTests: XCTestCase {
             .error(code: .diarizeFailed, message: "Diarisation impossible.", recoverable: true),
             .error(code: .retranscribeFailed, message: "Retranscription impossible.", recoverable: true),
             .error(code: .wakeTestFailed, message: "Transcription du test impossible.", recoverable: true),
+            .error(code: .fileUnsupported, message: "Format de fichier non pris en charge.", recoverable: true),
+            .error(code: .fileDamaged, message: "Fichier endommagé ou incomplet.", recoverable: true),
+            .error(code: .fileProtected, message: "Fichier protégé (DRM).", recoverable: true),
+            .error(code: .fileEmpty, message: "Aucune piste audio dans ce fichier.", recoverable: true),
+            .error(code: .fileFailed, message: "Transcription du fichier impossible.", recoverable: true),
+            .error(code: .fileCancelled, message: "Transcription du fichier annulée.", recoverable: true),
         ]
     }
 
@@ -231,7 +263,7 @@ final class WireFixtureTests: XCTestCase {
 
         let types: Set<String> = [
             "ready", "permissions", "call", "segment", "level", "devices", "state", "wake_test",
-            "diarization", "calendar", "retranscription", "error",
+            "diarization", "calendar", "retranscription", "file_progress", "file_segment", "file_done", "error",
         ]
         XCTAssertEqual(Set(sent.map(messageType)), types, "every message type is in events.jsonl")
         let codes: [String] = sent.compactMap {
@@ -241,6 +273,7 @@ final class WireFixtureTests: XCTestCase {
         XCTAssertEqual(Set(codes), [
             "mic_denied", "system_audio_denied", "tap_failed", "device_changed", "device_missing", "recording_failed",
             "asr_failed", "model_missing", "bad_command", "diarize_failed", "retranscribe_failed", "wake_test_failed",
+            "file_unsupported", "file_damaged", "file_protected", "file_empty", "file_failed", "file_cancelled",
         ], "every error code is in events.jsonl")
     }
 }

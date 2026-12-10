@@ -95,6 +95,8 @@ pub(crate) struct Inner {
     pub calendar_cache: Mutex<Vec<crate::planning::CalendarEvent>>,
     /// Download of the local model in progress or last ended, and how to stop it.
     pub(crate) local_download: Mutex<Option<(crate::local_model::Download, CancellationToken)>>,
+    /// Recording import in progress or last ended, and how to cancel it (`recording_import`).
+    pub(crate) recording_import: Mutex<Option<(crate::recording_import::RecordingImport, CancellationToken)>>,
     /// Held while a backup is written. It reads on its own connection, so "Delete everything"
     /// takes it too: a copy still being made would keep the deleted data, and keep its vacuum
     /// from emptying the write-ahead log.
@@ -456,6 +458,7 @@ impl Core {
                 update: Mutex::new(crate::updates::initial_status()),
                 calendar_cache: Mutex::new(vec![]),
                 local_download: Mutex::new(None),
+                recording_import: Mutex::new(None),
                 backups: Mutex::new(()),
                 meeting_locks: Mutex::new(HashMap::new()),
                 live_state: Mutex::new(LiveState::default()),
@@ -514,6 +517,8 @@ impl Core {
         // Before the heartbeat task, which tells the session when to close a meeting left live.
         let handle = crate::live::spawn(self.inner.clone(), !other_alive);
         *self.inner.live.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
+        // Decoded audio left by an import whose process was killed.
+        crate::recording_import::sweep_leftovers();
         crate::maintenance::spawn(self.inner.clone());
         crate::updates::spawn(self.inner.clone());
     }

@@ -24,7 +24,9 @@
   import PasswordDialog from '../lib/components/PasswordDialog.svelte';
   import ContextDialog from '../lib/components/ContextDialog.svelte';
   import { initStopPrompt, stopDialog, stopNow } from '../lib/stop.svelte';
-  import { initOpenedFiles } from '../lib/stenoFiles.svelte';
+  import { initOpenedFiles, openStenoPath } from '../lib/stenoFiles.svelte';
+  import { initRecordingDrop, initRecordingImport, recordings } from '../lib/recordingImport.svelte';
+  import RecordingImportDialog from '../lib/components/RecordingImportDialog.svelte';
   import Meetings from './Meetings.svelte';
   import Live from './Live.svelte';
   import Search from './Search.svelte';
@@ -137,6 +139,17 @@
     return initOpenedFiles();
   });
   onMount(() => initStopPrompt());
+  onMount(() => {
+    // Recordings dropped on the window are imported; a dropped `.steno` file opens as from the OS.
+    const unImport = initRecordingImport();
+    const unDrop = initRecordingDrop((paths) => {
+      for (const p of paths.filter((x) => /\.(steno|zip)$/i.test(x))) void openStenoPath(p);
+    });
+    return () => {
+      unImport();
+      unDrop();
+    };
+  });
   $effect(() => {
     if (currentMeeting) markOpened(currentMeeting);
   });
@@ -369,6 +382,10 @@
 <CommandPalette bind:open={paletteOpen} sidebarCollapsed={collapsed} ontogglesidebar={toggle} />
 <ShareDialog />
 <ImportDialog />
+<RecordingImportDialog />
+{#if recordings.dragging}
+  <div class="dropzone" aria-hidden="true"><p>{t('Déposez un enregistrement audio ou vidéo pour l’importer')}</p></div>
+{/if}
 <ProjectImportDialog />
 <ArchiveImportDialog />
 <PasswordDialog />
@@ -379,6 +396,8 @@
 {/key}
 
 <style>
+  .dropzone { position: fixed; inset: 10px; z-index: 50; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 16px; background: var(--surface); pointer-events: none; }
+  .dropzone p { font-weight: 600; color: var(--accent); }
   .shell {
     --side-w: 240px;
     /* Mode réduit : barre de titre et bouton flottant. Dans Tauri sur macOS, le bouton se place

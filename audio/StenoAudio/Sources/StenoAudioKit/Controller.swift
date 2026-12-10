@@ -27,6 +27,8 @@ actor Controller {
     /// `start.language` of the running capture: the wake-word test transcribes with it.
     private var captureLanguage: String?
     private var shuttingDown = false
+    /// The file being transcribed (`transcribe_file`), if any: one at a time.
+    private var fileJob: (requestId: String, cancel: CancelFlag)?
     /// Records the microphone for a wake-word test outside a capture: seconds, microphone UID
     /// (nil = system default). Replaced in tests.
     private let recordMic: (Double, String?) async throws -> [Float]
@@ -163,6 +165,26 @@ actor Controller {
             Task {
                 await self.retranscribe(meetingId: meetingId, audioDir: audioDir, language: language,
                                         vocabulary: vocabulary, items: items)
+            }
+
+        case let .transcribeFile(request):
+            guard fileJob == nil else {
+                output.send(.error(code: .fileFailed,
+                                   message: "Transcription du fichier impossible : un autre fichier est en cours.",
+                                   recoverable: true))
+                return
+            }
+            let cancel = CancelFlag()
+            fileJob = (request.requestId, cancel)
+            Task { await self.transcribeFile(request, cancel: cancel) }
+
+        case let .cancelFile(requestId):
+            if let job = fileJob, job.requestId == requestId {
+                Log.info("file transcription cancelled")
+                job.cancel.cancel()
+            } else {
+                // Nothing running under that id (already over): the core still gets its answer.
+                output.send(.error(code: .fileCancelled, message: FileImportError.cancelled.description, recoverable: true))
             }
 
         case .permissions:
@@ -386,6 +408,101 @@ actor Controller {
             language: language
         )
         output.send(.retranscription(meetingId: meetingId, items: result))
+    }
+
+    // MARK: Fichiers
+
+    /// `transcribe_file`: decode, transcribe by excerpt, diarize; one `file_done` or one `file_*`
+    /// error, never both. The decoded audio is deleted whatever the outcome.
+    private func transcribeFile(_ request: FileTranscriptionRequest, cancel: CancelFlag) async {
+        let started = Date()
+        let id = request.requestId
+        let output = self.output
+        let throttle = ProgressThrottle { stage, done, total in
+            output.send(.fileProgress(requestId: id, stage: stage, done: done, total: total))
+        }
+        let wav = URL(fileURLWithPath: request.audioDir, isDirectory: true).appendingPathComponent(FileTranscriptionRequest.decodedFile)
+        defer {
+            try? FileManager.default.removeItem(at: wav)
+            fileJob = nil
+        }
+        do {
+            let duration = try await MediaDecoder.decode(URL(fileURLWithPath: request.file), to: wav, cancel: cancel) { done, total in
+                throttle.report(.decode, done: done, total: total)
+            }
+            throttle.report(.decode, done: duration, total: duration, force: true)
+            Log.info("file decoded: \(String(format: "%.1f", duration)) s of audio in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
+            try cancel.check()
+
+            let recognize = try await fileRecognizer(language: request.language)
+            let source: AudioClipSource
+            do {
+                source = try WavClipReader(wav)
+            } catch {
+                throw FileImportError.failed("audio décodé illisible (\(error))")
+            }
+            let vad = await models.makeVAD()
+            throttle.report(.transcribe, done: 0, total: duration, force: true)
+            let sentences = try await FileTranscriber.transcribe(
+                source: source, vad: vad, language: request.language,
+                corrector: VocabularyCorrector(vocabulary: request.vocabulary), cancel: cancel,
+                recognize: recognize,
+                progress: { throttle.report(.transcribe, done: $0, total: duration) },
+                emit: { t0, t1, text in output.send(.fileSegment(requestId: id, t0: t0, t1: t1, text: text)) })
+            throttle.report(.transcribe, done: duration, total: duration, force: true)
+            Log.info("file transcribed: \(sentences) sentences (\(vad.name) voice detection)")
+
+            var turns: [DiarizationTurn] = []
+            if request.diarize && sentences > 0 {
+                try cancel.check()
+                throttle.report(.diarize, done: 0, total: duration, force: true)
+                turns = await fileTurns(wav)
+                throttle.report(.diarize, done: duration, total: duration, force: true)
+            }
+            try cancel.check()
+            output.send(.fileDone(requestId: id, duration: duration, turns: turns))
+            Log.info("file transcription done in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
+        } catch {
+            let failure = MediaDecoder.classify(error)
+            if failure == .cancelled {
+                Log.info("file transcription stopped (cancelled)")
+            } else {
+                Log.warn("file transcription: \(failure)")
+            }
+            output.send(.error(code: failure.code, message: failure.description, recoverable: true))
+        }
+        await models.releaseDiarizer()
+        if session == nil {
+            await models.unload()
+        }
+    }
+
+    /// The model that transcribes a file: the end-of-meeting one in `language`, else the live one
+    /// with `language` as its hint (a language the final model does not know).
+    private func fileRecognizer(language: String) async throws -> ([Float]) async throws -> String {
+        do {
+            let final = try await models.finalRecognizer(language: language, captureRunning: session != nil)
+            return { try await final.transcribe($0) }
+        } catch {
+            Log.warn("file transcription: end-of-meeting model unavailable for \(language) (\(error)): live model used")
+        }
+        guard let live = await models.recognizer() else {
+            throw FileImportError.failed("modèle de transcription indisponible")
+        }
+        return { try await live.transcribeDetailed($0, language: language).text }
+    }
+
+    /// Speaker turns of the decoded file; none when diarization fails (the transcript is kept).
+    private func fileTurns(_ wav: URL) async -> [DiarizationTurn] {
+        do {
+            let diarizer = try await models.diarizer(captureRunning: session != nil)
+            return try await runDiarization(fileURL: wav, diarizer: diarizer)
+        } catch SpeakerDiarizerError.noSpeech {
+            return []
+        } catch {
+            Log.warn("file diarization failed (\(error)): speakers left unnamed")
+            return []
+        }
     }
 
     // MARK: Apps surveillées

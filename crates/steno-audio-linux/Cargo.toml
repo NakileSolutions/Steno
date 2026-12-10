@@ -20,6 +20,10 @@ regex = { workspace = true }
 unicode-normalization = { workspace = true }
 anyhow = { workspace = true }
 libc = "0.2"
+# Decoding of imported recordings (`transcribe_file`): pure Rust, MPL-2.0 (allowed by deny.toml).
+# WAV, MP3, AAC/ALAC in MP4/M4A/MOV, FLAC, Ogg and Matroska/WebM with Vorbis; Opus is decoded by an
+# installed ffmpeg instead (docs/contracts.md §2). Not Linux-only: its tests run on macOS too.
+symphonia = { version = "0.6.1", default-features = false, features = ["aac", "alac", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav", "aiff", "caf"] }
 
 # Capture, modèles et fenêtres : Linux seulement (sur macOS, c'est le sidecar Swift qui sert ;
 # ce crate y compile en binaire vide pour que `cargo test --workspace` reste vert).

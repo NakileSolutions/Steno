@@ -8,10 +8,14 @@
 )]
 
 // Logique pure, testée sur toutes les plateformes.
+#[cfg(all(unix, any(target_os = "linux", test)))]
+mod filejob;
 #[cfg(any(target_os = "linux", test))]
 mod filters;
 #[cfg(any(target_os = "linux", test))]
 mod levels;
+#[cfg(all(unix, any(target_os = "linux", test)))]
+mod media;
 #[cfg(any(target_os = "linux", test))]
 mod post;
 #[cfg(any(target_os = "linux", test))]

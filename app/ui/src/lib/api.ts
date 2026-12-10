@@ -14,6 +14,7 @@ import type {
   AgentCapabilities, LocalModelStatus, ImportOutcome, OpenedMeetingFile, SharePreview, BulkOutcome,
   ProjectFilePreview, ProjectFileExport, ProjectImportOutcome, MergeOutcome,
   ShareSelection, SelectionShare, SelectionArchive, SavedSelectionArchive, ArchivePreview, ArchiveImportOutcome,
+  RecordingImport, RecordingPreview,
 } from './types';
 import { normalizeLiveState, normalizeSettings } from './listening';
 import { ApiError, apiError } from './errors';
@@ -36,6 +37,15 @@ export interface Backend {
    */
   onReconnect?(cb: () => void): Unlisten;
 }
+
+/** What `import_recording` takes besides the path. */
+export type RecordingImportOptions = {
+  title?: string;
+  startedAt?: string;
+  projectId?: number | null;
+  confidential?: boolean;
+  context?: string;
+};
 
 export const isTauri: boolean = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -100,7 +110,7 @@ export function httpToken(): string {
 export function httpBackend(base = '', token = httpToken()): Backend {
   const tokenHeader: Record<string, string> = token ? { 'X-Steno-Token': token } : {};
   // Commandes traitées dans la page : pas de boîte de dialogue native hors de Tauri.
-  const local: Record<string, () => unknown> = { pick_folder: () => null };
+  const local: Record<string, () => unknown> = { pick_folder: () => null, pick_recording: () => null };
 
   // Une seule connexion SSE, ouverte au premier abonnement ; un écouteur par nom d'événement.
   const subs = new Map<string, Set<(p: unknown) => void>>();
@@ -421,6 +431,23 @@ export const api = {
     call<OpenedMeetingFile>('open_meeting_file', password ? { path, password } : { path }),
   /** App: the `.steno` files the OS asked Sténo to open since the last call (taken once). */
   takeOpenedFiles: () => call<string[]>('take_opened_files'),
+  /** App: the audio or video file picked in the system's dialog; `null` when cancelled, and outside the app. */
+  pickRecording: () => call<string | null>('pick_recording'),
+  /** What the import window shows of a recording; only its name, size and dates are read. */
+  inspectRecording: (path: string) => call<RecordingPreview>('inspect_recording', { path }),
+  /** Starts importing a recording; progress comes as `steno://recording-import`. */
+  importRecording: (path: string, o: RecordingImportOptions = {}) =>
+    call<RecordingImport>('import_recording', {
+      path,
+      ...(o.title ? { title: o.title } : {}),
+      ...(o.startedAt ? { startedAt: o.startedAt } : {}),
+      ...(o.projectId != null ? { projectId: o.projectId } : {}),
+      confidential: !!o.confidential,
+      ...(o.context ? { context: o.context } : {}),
+    }),
+  cancelRecordingImport: (id: string) => call<null>('cancel_recording_import', { id }),
+  /** The import in progress, or the last one since the app started. */
+  recordingImport: () => call<RecordingImport | null>('recording_import'),
   /**
    * Imports a `.steno` file (base64), with its password when it is protected; `update`: a newer
    * export of a meeting imported before replaces its content.

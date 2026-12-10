@@ -609,3 +609,74 @@ pub(crate) fn set_action_status(window: tauri::WebviewWindow, st: State<'_, AppS
 pub(crate) fn list_decisions(st: State<'_, AppState>, since: Option<String>, project_id: Option<i64>) -> R<Vec<Decision>> {
     st.core.db().list_decisions(since.as_deref(), project_id).map_err(er)
 }
+
+/// Title of the file dialog that picks a recording to import.
+fn recording_picker_title(lang: &str) -> String {
+    steno_core::i18n::tr(lang, "Importer un enregistrement", "Import a recording")
+}
+
+/// The audio or video file picked in the system's file dialog (`None` when cancelled).
+#[tauri::command]
+pub(crate) async fn pick_recording(window: tauri::WebviewWindow, app: AppHandle, st: State<'_, AppState>) -> R<Option<String>> {
+    main_window_only(&window)?;
+    use tauri_plugin_dialog::DialogExt;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let lang = st.core.settings().lang();
+    let filter = steno_core::i18n::tr(lang, "Audio et vidéo", "Audio and video");
+    app.dialog().file().set_title(recording_picker_title(lang)).add_filter(filter, steno_core::recording_import::EXTENSIONS).pick_file(
+        move |f| {
+            let _ = tx.send(f);
+        },
+    );
+    let f = rx.await.map_err(e)?;
+    Ok(f.and_then(|p| p.into_path().ok()).map(|p| p.display().to_string()))
+}
+
+/// What the import window shows of a recording; reads only its name, size and dates.
+#[tauri::command]
+pub(crate) async fn inspect_recording(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    path: String,
+) -> R<steno_core::recording_import::RecordingPreview> {
+    main_window_only(&window)?;
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.inspect_recording(&path)).await.map_err(e)?.map_err(er)
+}
+
+/// Starts importing a recording; progress comes as `steno://recording-import`.
+#[tauri::command]
+#[expect(clippy::too_many_arguments, reason = "one parameter per argument of the command (docs/contracts.md §5)")]
+pub(crate) async fn import_recording(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    path: String,
+    title: Option<String>,
+    started_at: Option<String>,
+    project_id: Option<i64>,
+    confidential: Option<bool>,
+    context: Option<String>,
+) -> R<steno_core::recording_import::RecordingImport> {
+    main_window_only(&window)?;
+    let request = steno_core::recording_import::RecordingImportRequest {
+        path,
+        title,
+        started_at,
+        project_id,
+        confidential: confidential.unwrap_or(false),
+        context,
+    };
+    st.core.import_recording(&request).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) async fn cancel_recording_import(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String) -> R<()> {
+    main_window_only(&window)?;
+    st.core.cancel_recording_import(&id);
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn recording_import(st: State<'_, AppState>) -> R<Option<steno_core::recording_import::RecordingImport>> {
+    Ok(st.core.recording_import())
+}

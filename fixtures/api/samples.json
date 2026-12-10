@@ -674,6 +674,21 @@
   "EventMap['steno://opened-files']": [
     null
   ],
+  "EventMap['steno://recording-import']": [
+    {
+      "confidential": true,
+      "done": 300.5,
+      "error": "Ce fichier est endommagé ou incomplet.",
+      "file_name": "Atelier_Hublot.m4a",
+      "id": "import-1",
+      "meeting_id": "m1",
+      "sentences": 42,
+      "stage": "saving",
+      "state": "done",
+      "title": "Atelier Hublot",
+      "total": 612.5
+    }
+  ],
   "EventMap['steno://report']": [
     {
       "meeting_id": "m1",
@@ -2109,6 +2124,50 @@
       "agent": "Claude Code",
       "kind": "report",
       "until": "2026-03-02T09:00:00+01:00"
+    }
+  ],
+  "RecordingImport": [
+    {
+      "confidential": true,
+      "done": 300.5,
+      "error": "Ce fichier est endommagé ou incomplet.",
+      "file_name": "Atelier_Hublot.m4a",
+      "id": "import-1",
+      "meeting_id": "m1",
+      "sentences": 42,
+      "stage": "saving",
+      "state": "done",
+      "title": "Atelier Hublot",
+      "total": 612.5
+    },
+    {
+      "confidential": false,
+      "done": 300.5,
+      "error": null,
+      "file_name": "Atelier_Hublot.m4a",
+      "id": "import-1",
+      "meeting_id": null,
+      "sentences": 42,
+      "stage": "transcribe",
+      "state": "running",
+      "title": "Atelier Hublot",
+      "total": 612.5
+    }
+  ],
+  "RecordingPreview": [
+    {
+      "file_name": "Atelier_Hublot.m4a",
+      "path": "/home/demo/Atelier_Hublot.m4a",
+      "size": 18400000,
+      "started_at": "2026-03-02T09:00:00+01:00",
+      "title": "Atelier Hublot"
+    },
+    {
+      "file_name": "memo.ogg",
+      "path": "/home/demo/memo.ogg",
+      "size": 1200,
+      "started_at": null,
+      "title": "memo"
     }
   ],
   "Repo": [

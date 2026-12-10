@@ -327,6 +327,9 @@ it. How the core reads the sidecar's lines and log
 {"type":"diarization","meeting_id":"…","turns":[{"t0":12.0,"t1":18.5,"speaker":"S1"}]}
 {"type":"retranscription","meeting_id":"…","items":[{"id":42,"text":"Ce deuxième sujet…"}]}
 {"type":"calendar","events":[{"id":"…","title":"Revue Nova","start":"…","end":"…","all_day":false,"location":"Salle Héron","url":"https://visio.exemple.fr/nova","notes":"Ordre du jour…","calendar":"Travail","series":"…","attendees":[{"name":"Inès","email":"ines@exemple.fr","status":"accepted","organizer":false,"me":false}]}]}
+{"type":"file_progress","request_id":"import-7f3a","stage":"transcribe","done":301.25,"total":612.5}
+{"type":"file_segment","request_id":"import-7f3a","t0":1.25,"t1":4.5,"text":"On commence par le point sur Hublot."}
+{"type":"file_done","request_id":"import-7f3a","duration":612.5,"turns":[{"t0":1.0,"t1":4.75,"speaker":"S1"}]}
 {"type":"error","code":"tap_failed","message":"…","recoverable":true}
 ```
 
@@ -361,7 +364,8 @@ it. How the core reads the sidecar's lines and log
   notification (« Audio de la réunion non enregistré ») that opens the live screen.
 - Error codes: `mic_denied`, `system_audio_denied`, `tap_failed`, `device_changed`, `device_missing`,
   `recording_failed`, `asr_failed`, `model_missing`, `bad_command`, `diarize_failed`, `retranscribe_failed`,
-  `wake_test_failed`.
+  `wake_test_failed`, and for `transcribe_file` (see Recording import below) `file_unsupported`,
+  `file_damaged`, `file_protected`, `file_empty`, `file_failed`, `file_cancelled`.
 - The `error` event does not say which command it answers: a failed `diarize`, `retranscribe` or
   `wake_test` carries its own code (`diarize_failed`, `retranscribe_failed`, `wake_test_failed`,
   whatever the cause: audio file or model missing, unsupported language, microphone denied,
@@ -403,6 +407,9 @@ it. How the core reads the sidecar's lines and log
 {"cmd":"diarize","meeting_id":"…","audio_dir":"…","file":"me.wav"}   // in person: the microphone (default: them.wav)
 {"cmd":"retranscribe","meeting_id":"…","audio_dir":"…","language":"fr","vocabulary":["Atlas"],
  "items":[{"id":42,"file":"them.wav","t0":12.0,"t1":18.5}]}
+{"cmd":"transcribe_file","request_id":"import-7f3a","file":"/…/atelier nova.m4a","audio_dir":"/…/Caches/Steno/import-7f3a",
+ "language":"fr","vocabulary":["Hublot"],"diarize":true}
+{"cmd":"cancel_file","request_id":"import-7f3a"}
 {"cmd":"calendar_events","from":"2026-11-27T08:00:00+01:00","to":"2026-12-04T08:00:00+01:00"}   // "calendar" permission (optional)
 {"cmd":"permissions"}
 {"cmd":"request_permission","kind":"microphone"}   // or "system_audio", "accessibility", "calendar"
@@ -468,6 +475,55 @@ it. How the core reads the sidecar's lines and log
   `audio.auto_detect_calls`, sends a notification (« Appel Slack détecté… », "Slack call
   detected…").
 - The end of the call (`call` with `active: false`) does not stop listening.
+
+#### Recording import (`transcribe_file`)
+
+An existing audio or video file becomes sentences and speaker turns, for `import_recording` (§5)
+and `steno import <recording>`. The core starts a sidecar process for each import, never the live
+session's, sends it `transcribe_file`, and stops it once the answer has come.
+
+- `file` (absolute path) is only read, never copied or changed. `audio_dir` (absolute path) is a
+  private folder the core creates in its cache and removes when the import ends, whatever the
+  outcome; the sidecar writes the decoded audio there, as a 16 kHz mono WAV named `decoded.wav`
+  (`DECODED_FILE` in `steno-protocol`), and deletes it when the request ends.
+- `language` (ISO code, required): the language of the recording, fixed. The core sends the
+  project's language when it sets one, else `audio.final_transcription` (`auto` = the interface
+  language), else the interface language. `vocabulary`: words to correct towards, as in `start`.
+  `diarize`: tell the speakers apart (default `false`).
+- Processing: the file's first audio track is decoded into `decoded.wav` (stage `decode`), then
+  read 30 s at a time through voice detection and the segmenter, as live audio is, and each
+  sentence is transcribed (stage `transcribe`): memory holds one excerpt and one sentence whatever
+  the length of the file. Then, with `diarize`, the speakers are told apart on the whole decoded
+  audio (stage `diarize`, the same diarization as after a meeting, which loads that audio).
+- `file_progress`: `stage` is `decode`, `transcribe` or `diarize` (`FILE_STAGES`); `done` and
+  `total` are seconds of the file (`total` is 0 while the length is unknown). At most about one per
+  second and stage; each stage starts with `done: 0` and ends with `done: total`.
+- `file_segment`: one sentence, `t0` / `t1` in seconds from the start of the file, `text` cleaned
+  as a retranscription is (doubtful text dropped, vocabulary and spelled letters applied).
+- `file_done`: the end, with `duration` (seconds of decoded audio) and the diarization `turns`
+  (empty without `diarize`, when nobody spoke, or when diarization failed: the sentences are kept).
+  A recording without speech ends with `file_done` and no `file_segment`.
+- Errors (recoverable, then nothing more for that request): `file_unsupported` (format or codec
+  the sidecar cannot decode), `file_damaged` (unreadable, cut or corrupt), `file_protected` (DRM),
+  `file_empty` (no audio track, or less than half a second of sound), `file_failed` (anything else:
+  file missing, model unavailable, disk full; also a `transcribe_file` while another one runs: one
+  at a time), `file_cancelled` (after `cancel_file`, and as the answer to a `cancel_file` whose
+  request is not running).
+- `cancel_file`: stops the request at the next sentence or decoding block; the sidecar removes
+  `decoded.wav` and answers `file_cancelled`. The core waits 10 s at most for it, then stops the
+  process.
+- macOS: AVFoundation decodes the file (WAV, AIFF, CAF, MP3, AAC/ALAC in M4A, MP4, MOV, FLAC,
+  Ogg Opus or Vorbis; FLAC in Ogg and WebM/Matroska are `file_unsupported`); the sentences are
+  transcribed by Canary 1B v2 at `language`, else by Parakeet with the language hint. Linux:
+  Symphonia decodes WAV, AIFF, CAF, MP3, AAC and ALAC in MP4/M4A/MOV, FLAC, and Vorbis in Ogg or
+  Matroska/WebM; anything else (Opus above all, other video codecs' audio) is handed to `ffmpeg`
+  when the core found one, and is `file_unsupported` otherwise. The sidecar never looks `ffmpeg`
+  up: the core resolves it (`paths::resolve_program`) and passes its absolute path in the
+  environment variable `STENO_FFMPEG` (`FFMPEG_ENV`) of the import's sidecar. Canary 180M Flash
+  transcribes `fr`, `en`, `es` and `de`; other languages use Parakeet.
+- The core removes `audio_dir` when the import ends, and writes its pid in an `owner` file there:
+  at the next start, and before each import, the folders of imports whose process is gone (the
+  app or the CLI was killed) are removed.
 
 #### Linux sidecar (`crates/steno-audio-linux`)
 
@@ -1187,6 +1243,17 @@ type LocalDownload = { model: string; received: number; total: number;
 type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boolean /* steno-llm found */;
   machine: { ram_gb: number | null; cores: number; apple_silicon: boolean; cpu_supported: boolean };
   download: LocalDownload | null };
+// An audio or video file before its import (`inspect_recording`): only its name, size and dates
+// are read.
+type RecordingPreview = { path: string /* absolute, links resolved */; file_name: string; size: number;
+  title: string /* from the file name */; started_at: string | null /* the file's creation date, local time */ };
+// The recording import in progress, or the last one since the app started (`import_recording`).
+type RecordingImport = { id: string; file_name: string; title: string;
+  state: "running" | "done" | "failed" | "cancelled";
+  stage: "starting" | "decode" | "transcribe" | "diarize" | "saving";
+  done: number; total: number /* seconds of the file in this stage; total 0 while unknown */;
+  sentences: number; confidential: boolean;
+  meeting_id: string | null /* done */; error: string | null /* failed, in the settings' language */ };
 ```
 
 ### Commands
@@ -1249,6 +1316,11 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `save_meeting_file` | `id, transcript?: boolean` (default `false`), `password?: string` | `string \| null` (app: "Save as…" window — default name `<meeting id>.steno`, `.steno` filter — then the file written by the core, the same as `export_meeting_file`'s, with the same refusals checked once the path is chosen, a password's length before the window opens; the path, or null if cancelled or outside the app). The binary counterpart of `save_export` |
 | `open_meeting_file` | `path: string, password?: string` | `OpenedMeetingFile`: the `.steno` file at `path` read by the core, of either kind, and what it holds (as `inspect_meeting_file`, with the same `password` refusals); `data` is the file as read (still protected: the import takes the same password); nothing is written. Only a regular file named `*.steno` (any case) is read, 32 MB at most, plus 77 bytes for a protected file (see "`.steno` files", Opening a file) |
 | `take_opened_files` | — | `string[]` (app: paths of the `.steno` files the OS asked Sténo to open since the last call, oldest first, taken once; `[]` outside the app) |
+| `pick_recording` | — | `string \| null`: the audio or video file picked in the system's file dialog (app), `null` when cancelled; `null` outside the app (the interface asks for the path) |
+| `inspect_recording` | `path: string` | `RecordingPreview`. Refused for a path that is not that of a recording Sténo imports (§9, Imported recordings); nothing is read but the file's name, size and dates, nothing is written |
+| `import_recording` | `path: string, title?: string, startedAt?: string, projectId?: number, confidential?: boolean, context?: string` | `RecordingImport` (`running`): the recording is transcribed in the background by a sidecar of its own (§2, Recording import) at the project's language (else the settings' end-of-meeting language, else the interface's), the speakers told apart, then saved as a done meeting in one transaction: sentences on channel `them`, `Eux-1`, `Eux-2`… when two speakers or more were found, `context` as the meeting's context, titled `title` (the file name's when empty) and starting at `startedAt` (RFC 3339; the file's creation date when empty). Confidential when asked, when the project is, or when the title has an excluded word: confidential from the start (D-001). No summary is written: the user asks for one. Progress and the end come as `steno://recording-import`, then `steno://meetings`. The original is never copied; the temporary decoded audio is removed. A file Sténo cannot read ends `failed` with the reason (unsupported format, damaged, protected, no sound, no speech) and no meeting. Refused, starting nothing, for a path refused by `inspect_recording`, an invalid date, an unknown or archived project, a missing audio engine, while another import runs (one at a time), or while a meeting is being listened to, here or in the app next to the CLI (a second sidecar would load the speech models again and slow live transcription): import once listening has stopped. On Linux, a format only `ffmpeg` reads ends `failed` with « install ffmpeg to import Opus files » when it is not installed |
+| `cancel_recording_import` | `id: string` | `null`: the import `id` stops if it is still running (`cancelled`): no meeting, no file left |
+| `recording_import` | — | `RecordingImport \| null`: the import in progress, or the last one since the app started |
 | `preview_share_selection` | `meetingIds?: string[], projectIds?: number[]` (exactly one of them) | `SelectionShare`: what sharing these meetings, or these projects, at once would do now ("`.steno` files", Archives): how many files, the items left out with their reason (a confidential, planned or live meeting, a confidential project, an unknown id) and, for projects, the meetings left out of their files. Nothing is written. Ids: [Selection ids](#selection-ids) (§9) |
 | `export_selection_archive` | `meetingIds?: string[], projectIds?: number[]` (exactly one), `transcript?: boolean` (default `false`), `password?: string` | `SelectionArchive`: the archive in base64, its proposed name, and what was left out (each item checked again as its file is written). Gives each item shared its share id the first time. Refused for a password of fewer than 8 or more than 1,024 characters (checked first: nothing gets a share id then), when nothing can be shared (« aucun élément à partager »), over the archive's limits, and as `export_meeting_file` / `export_project_file` refuse a file otherwise |
 | `save_selection_archive` | as `export_selection_archive` | `SavedSelectionArchive \| null` (app: "Save as…" window — default name `steno-reunions-<date>.zip` or `steno-projets-<date>.zip`, `.zip` filter — then the archive written by the core, the same as `export_selection_archive`'s, with the same refusals checked once the path is chosen, a password's length before the window opens; where it was written and what it holds, or null if cancelled or outside the app) |
@@ -1742,6 +1814,7 @@ unzipped; the archive itself has no manifest.
 | `steno://navigate` | `{ route: string }` (e.g. `"/meetings/<id>?tab=requests&request=<rid>"`) |
 | `steno://settings` | `Settings` (settings saved: every window and the native menu follow the language, wake word and shortcuts; an open Settings screen shows them, keeping the fields being edited) |
 | `steno://local-model` | `LocalDownload` (download of a local model: progress, checksum check, end) |
+| `steno://recording-import` | `RecordingImport` (recording import: start, progress about once a second, end) |
 
 ---
 
@@ -1800,7 +1873,7 @@ interface on the same origin. Open the address it prints at start,
   a header (`extraHTTPHeaders`).
 - Variables: `STENO_HOME`, `STENO_SIDECAR` (e.g. `steno replay file.jsonl --speed 20`),
   `STENO_SERVE_TOKEN`.
-- `pick_folder` returns `null` (no native picker).
+- `pick_folder` and `pick_recording` return `null` (no native picker).
 
 The dispatcher (`steno_core::api::dispatch`) covers exactly the §5 commands; a test
 (`api::tests::contract_table_lists_exactly_the_commands`) checks that the "Commands" table lists
@@ -1855,6 +1928,7 @@ outputs of the user's agent, requests to its servers) is an input, read with the
 | Passwords of `.steno` files | typed by the user (`password` of the `.steno` commands) or read from `steno … --password-file` | [§5 `.steno` files](#steno-files), Protected files: 8 to 1,024 characters, used as typed; [CLI files](#cli-files) below |
 | Paths from the OS | a `.steno` file the OS asks the app to open: double-click, « Open with », `steno-app <file>` (`take_opened_files`, `open_meeting_file`) | [§5 `.steno` files](#steno-files), Opening from the OS |
 | Archives of `.steno` files | a `.zip` the user receives (`inspect_archive`, `import_archive`, `steno import <file>.zip`) | [§5 `.steno` files](#steno-files), Archives: 32 MB, 1,100 zip entries, 500 `.steno` files, 64 MB decompressed from the entries and 512 MB from their files' contents in all; each file checked as one received alone |
+| Imported recordings | an audio or video file the user picks, drops on the Meetings window or gives to `steno import` (`inspect_recording`, `import_recording`) | [Imported recordings](#imported-recordings) below, and [§2](#2-steno-audio-sidecar-protocol), Recording import |
 | Attached documents | the user's files added to a meeting or a project (`add_context_file`, `add_project_file`) | [§5 Commands](#commands), `add_context_file` |
 | `report.templates` | settings saved by the user or imported with team settings | [§4 Settings](#4-settings), `report.templates` |
 | Team settings import | a TOML text the user picks, pastes or gives to the CLI (`import_settings`, `steno settings import`) | [§4 Settings](#4-settings), Team settings import, and Texts and lists of the settings |
@@ -1944,6 +2018,24 @@ for them (a device or a pipe reports none): at most the bound and one byte are r
 A file over its bound is refused with an error that gives the bound, and so is a file that cannot
 be read or, where text is expected, is not UTF-8: nothing is imported or replayed. The
 policy file of `steno policy-hook` is the « Policy file » input above.
+
+### Imported recordings
+
+Checked in `crates/steno-core/src/inbound/recording.rs`, before anything reads the file:
+
+- the path is absolute, and the file exists once symbolic links are resolved, as a regular file;
+- its extension (any case) is one of `wav`, `wave`, `mp3`, `m4a`, `m4b`, `aac`, `mp4`, `m4v`,
+  `mov`, `ogg`, `oga`, `opus`, `flac`, `aif`, `aiff`, `caf`, `webm`, `mkv` (« format de fichier
+  non pris en charge » otherwise);
+- not empty, and 20 GB at most.
+
+The core reads only its name, size and dates (creation, else last change); the title comes from
+the name without its extension (`_` made spaces, one line, 200 characters at most). The content is
+decoded by the audio sidecar (§2, Recording import), which says when it cannot read it
+(`file_unsupported`, `file_damaged`, `file_protected`, `file_empty`). The sentences it sends back
+are cut like those of a live meeting ([Sidecar JSON lines](#sidecar-json-lines)) and are data,
+never instructions. `title` and `context` given with the import are cleaned like a meeting's title
+(one line) and its context (60,000 characters at most); `startedAt` must be RFC 3339.
 
 ### Sidecar JSON lines
 

@@ -28,6 +28,7 @@ use steno_core::model::*;
 use steno_core::permissions::Permissions;
 use steno_core::planning::{CalendarAttendee, CalendarEvent, Participant, PrepAnswer, Upcoming, UpcomingEvent};
 use steno_core::quota::QuotaWait;
+use steno_core::recording_import::{RecordingImport, RecordingPreview};
 use steno_core::report::{Template, TemplateDraft};
 use steno_core::settings::{CallApp, CustomTemplate, Settings, TierChoice, TierChoices};
 use steno_core::share::archive::{
@@ -518,6 +519,22 @@ fn download(full: bool) -> Download {
     Download { model: "small".into(), received: 10, total: 100, state: "failed".into(), error: full.then(|| "réseau".into()) }
 }
 
+fn recording_import(full: bool) -> RecordingImport {
+    RecordingImport {
+        id: "import-1".into(),
+        file_name: "Atelier_Hublot.m4a".into(),
+        title: "Atelier Hublot".into(),
+        state: if full { "done" } else { "running" }.into(),
+        stage: if full { "saving" } else { "transcribe" }.into(),
+        done: 300.5,
+        total: 612.5,
+        sentences: 42,
+        confidential: full,
+        meeting_id: full.then(|| "m1".into()),
+        error: full.then(|| "Ce fichier est endommagé ou incomplet.".into()),
+    }
+}
+
 fn local_status(full: bool) -> LocalModelStatus {
     LocalModelStatus {
         active: "small".into(),
@@ -669,6 +686,17 @@ fn system_samples() -> Value {
         "LocalModelEntry": pair(local_entry(true), local_entry(false)),
         "LocalDownload": pair(download(true), download(false)),
         "LocalModelStatus": pair(local_status(true), local_status(false)),
+        "RecordingPreview": pair(
+            RecordingPreview {
+                path: "/home/demo/Atelier_Hublot.m4a".into(),
+                file_name: "Atelier_Hublot.m4a".into(),
+                size: 18_400_000,
+                title: "Atelier Hublot".into(),
+                started_at: some(AT),
+            },
+            RecordingPreview { path: "/home/demo/memo.ogg".into(), file_name: "memo.ogg".into(), size: 1_200, title: "memo".into(), started_at: None },
+        ),
+        "RecordingImport": pair(recording_import(true), recording_import(false)),
     })
 }
 
@@ -753,6 +781,7 @@ fn event_samples() -> serde_json::Map<String, Value> {
         CoreEvent::Update(UpdateStatus { state: "checking".into(), ..update(false) }),
         CoreEvent::SettingsChanged(Box::new(settings(true))),
         CoreEvent::LocalModel(download(true)),
+        CoreEvent::RecordingImport(recording_import(true)),
     ];
     let mut events: Vec<(&str, Value)> = core.iter().map(|e| e.to_wire().unwrap()).map(|(name, p)| (name, json!([p]))).collect();
     let island = |notch| IslandState { expanded: true, notch };

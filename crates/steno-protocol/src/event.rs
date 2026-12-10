@@ -86,6 +86,36 @@ pub enum SidecarEvent {
         #[serde(default)]
         items: Vec<RetranscribedItem>,
     },
+    /// Progress of a `transcribe_file`: `done` of `total` seconds of the file through `stage`
+    /// (one of [`crate::FILE_STAGES`]).
+    FileProgress {
+        #[serde(default)]
+        request_id: String,
+        #[serde(default)]
+        stage: String,
+        #[serde(default)]
+        done: f64,
+        #[serde(default)]
+        total: f64,
+    },
+    /// A sentence of a `transcribe_file`, in seconds from the start of the file.
+    FileSegment {
+        #[serde(default)]
+        request_id: String,
+        t0: f64,
+        t1: f64,
+        text: String,
+    },
+    /// End of a `transcribe_file`: the file's length and its speaker turns (empty when diarization
+    /// was not asked, found a single voice or failed).
+    FileDone {
+        #[serde(default)]
+        request_id: String,
+        #[serde(default)]
+        duration: f64,
+        #[serde(default)]
+        turns: Vec<Turn>,
+    },
     Error {
         code: String,
         #[serde(default)]
@@ -119,5 +149,13 @@ mod tests {
             SidecarEvent::Call { active: true, app: "slack".into(), title: Some("Huddle".into()) }
         );
         assert_eq!(parse(r#"{"type":"ready"}"#), SidecarEvent::Ready { version: String::new(), asr: String::new() });
+        assert_eq!(
+            parse(r#"{"type":"file_progress","request_id":"r1","stage":"decode","done":12.5,"total":600}"#),
+            SidecarEvent::FileProgress { request_id: "r1".into(), stage: "decode".into(), done: 12.5, total: 600.0 }
+        );
+        assert_eq!(
+            parse(r#"{"type":"file_done","request_id":"r1"}"#),
+            SidecarEvent::FileDone { request_id: "r1".into(), duration: 0.0, turns: vec![] }
+        );
     }
 }

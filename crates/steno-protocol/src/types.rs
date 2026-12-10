@@ -163,6 +163,18 @@ pub enum ErrorCode {
     RetranscribeFailed,
     /// A `wake_test` command failed (microphone or recognizer unavailable, transcription error).
     WakeTestFailed,
+    /// `transcribe_file`: no decoder for this file's format or codec.
+    FileUnsupported,
+    /// `transcribe_file`: the file is damaged or truncated (its container or audio cannot be read).
+    FileDamaged,
+    /// `transcribe_file`: the audio is protected (DRM) and cannot be decoded.
+    FileProtected,
+    /// `transcribe_file`: the file holds no audio track, or none long enough.
+    FileEmpty,
+    /// `transcribe_file` failed for another reason (models unavailable, disk full, processing error).
+    FileFailed,
+    /// `transcribe_file` stopped by `cancel_file`.
+    FileCancelled,
 }
 
 impl ErrorCode {
@@ -182,6 +194,12 @@ impl ErrorCode {
             ErrorCode::DiarizeFailed => "diarize_failed",
             ErrorCode::RetranscribeFailed => "retranscribe_failed",
             ErrorCode::WakeTestFailed => "wake_test_failed",
+            ErrorCode::FileUnsupported => "file_unsupported",
+            ErrorCode::FileDamaged => "file_damaged",
+            ErrorCode::FileProtected => "file_protected",
+            ErrorCode::FileEmpty => "file_empty",
+            ErrorCode::FileFailed => "file_failed",
+            ErrorCode::FileCancelled => "file_cancelled",
         }
     }
 }
@@ -212,6 +230,12 @@ mod tests {
             ErrorCode::DiarizeFailed,
             ErrorCode::RetranscribeFailed,
             ErrorCode::WakeTestFailed,
+            ErrorCode::FileUnsupported,
+            ErrorCode::FileDamaged,
+            ErrorCode::FileProtected,
+            ErrorCode::FileEmpty,
+            ErrorCode::FileFailed,
+            ErrorCode::FileCancelled,
         ] {
             assert_eq!(wire(c), c.as_str());
         }

@@ -1907,3 +1907,80 @@ fn ctrl_c_on_init_stops_the_agent_test_and_the_questions() {
     assert_eq!(status.code(), Some(130), "{status:?}");
     let _ = std::fs::remove_dir_all(&h);
 }
+
+/// `steno import <recording>`: the recording is transcribed by the audio sidecar (here `steno
+/// replay`, which answers `transcribe_file` with the sample meeting's sentences, a speaker per
+/// channel) into a new meeting, confidential when asked; nothing is left in the cache. A file the
+/// sidecar cannot read creates no meeting.
+#[test]
+fn a_recording_is_imported_as_a_meeting() {
+    let h = tempfile::Builder::new().prefix("steno-cli-recording-").tempdir().unwrap();
+    let sidecar = format!("{} replay {} --speed 0", env!("CARGO_BIN_EXE_steno"), root().join("fixtures/daily-45min.jsonl").display());
+    let import = |file: &Path, args: &[&str]| {
+        // The meeting id carries the local time: a fixed zone, whatever the machine's (CI runs in UTC).
+        steno(h.path())
+            .env("STENO_SIDECAR", &sidecar)
+            .env("TZ", "Europe/Paris")
+            .args(["import", file.to_str().unwrap()])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let recording = h.path().join("Atelier_Hublot.m4a");
+    std::fs::write(&recording, b"le rejeu ne lit pas le son").unwrap();
+    let out = import(&recording, &["--confidential", "--date", "2026-10-05T14:00:00+02:00", "--context", "Atelier du lot deux."]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let printed = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(printed.starts_with("Réunion importée : 2026-10-05-1400-atelier-hublot"), "{printed}");
+    let progress = String::from_utf8_lossy(&out.stderr);
+    assert!(progress.contains("Transcription"), "{progress}");
+    let list = String::from_utf8_lossy(&steno(h.path()).args(["meetings"]).output().unwrap().stdout).to_string();
+    assert!(list.contains("Atelier Hublot"), "{list}");
+    let db = rusqlite::Connection::open(h.path().join("steno.db")).unwrap();
+    let (confidential, status): (bool, String) = db
+        .query_row("SELECT confidential, status FROM meetings WHERE id='2026-10-05-1400-atelier-hublot'", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert!(confidential);
+    assert_eq!(status, "done");
+    let speakers: Vec<String> = db
+        .prepare("SELECT DISTINCT speaker FROM segments ORDER BY speaker")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(speakers, ["Eux-1", "Eux-2"]);
+    let asides: i64 = db.query_row("SELECT COUNT(*) FROM segments WHERE text LIKE '%entretien annuel%'", [], |r| r.get(0)).unwrap();
+    assert_eq!(asides, 0, "the replay leaves asides out, as a recording would not have them marked");
+    let context: String = db.query_row("SELECT text FROM meeting_context", [], |r| r.get(0)).unwrap();
+    assert_eq!(context, "Atelier du lot deux.");
+    let cache = h.path().join("cache");
+    let left: Vec<_> = std::fs::read_dir(&cache).map(|d| d.flatten().map(|e| e.file_name()).collect()).unwrap_or_default();
+    assert!(left.iter().all(|n| !n.to_string_lossy().starts_with("import-")), "{left:?}");
+
+    let damaged = h.path().join("damaged.mp3");
+    std::fs::write(&damaged, b"x").unwrap();
+    let out = import(&damaged, &[]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("endommagé"), "{}", String::from_utf8_lossy(&out.stderr));
+    let count: i64 = db.query_row("SELECT COUNT(*) FROM meetings", [], |r| r.get(0)).unwrap();
+    assert_eq!(count, 1, "no meeting for a file that cannot be read");
+
+    // `--project` takes a project's name as well as its id.
+    db.execute("INSERT INTO projects (id, name, context, created_at) VALUES (7, 'Hublot', '', '2026-10-01T09:00:00+02:00')", []).unwrap();
+    let second = h.path().join("Revue_Hublot.wav");
+    std::fs::write(&second, b"le rejeu ne lit pas le son").unwrap();
+    let out = import(&second, &["--project", "hublot"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let project: i64 = db.query_row("SELECT project_id FROM meetings WHERE title='Revue Hublot'", [], |r| r.get(0)).unwrap();
+    assert_eq!(project, 7);
+    let out = import(&second, &["--project", "Phare"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("projet introuvable"), "{}", String::from_utf8_lossy(&out.stderr));
+
+    // The .steno options do not apply to a recording, nor the recording's to a .steno file.
+    assert!(!import(&recording, &["--update"]).status.success());
+    assert!(!import(&h.path().join("x.steno"), &["--title", "Point"]).status.success());
+}

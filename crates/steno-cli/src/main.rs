@@ -219,11 +219,12 @@ enum Cmd {
     /// (`steno export-selection`) imports each of its files the same way (its meetings into
     /// --project, each project into a new one or the one already imported from it), never merged.
     Import {
-        /// The `.steno` file, or a `.zip` of `.steno` files.
+        /// The `.steno` file, a `.zip` of `.steno` files, or an audio or video recording (WAV, MP3,
+        /// M4A, MP4, MOV, OGG, Opus, FLAC…), transcribed into a new meeting.
         file: PathBuf,
-        /// Project the meeting, or the meetings of a project file, join (its id).
+        /// Project the meeting, or the meetings of a project file, join (its id or its name).
         #[arg(long, conflicts_with = "merge_into")]
-        project: Option<i64>,
+        project: Option<String>,
         /// The meeting is confidential (no AI call); for a project file, the new project and its
         /// new meetings.
         #[arg(long, conflicts_with = "merge_into")]
@@ -240,6 +241,15 @@ enum Cmd {
         /// For a file protected by a password: the password, on the first line of this file.
         #[arg(long, value_name = "FILE")]
         password_file: Option<PathBuf>,
+        /// A recording: title of the meeting (default: the file name).
+        #[arg(long)]
+        title: Option<String>,
+        /// A recording: start of the meeting, RFC 3339 (default: the file's creation date).
+        #[arg(long, value_name = "DATE")]
+        date: Option<String>,
+        /// A recording: context of the meeting (what it is about, who takes part…).
+        #[arg(long)]
+        context: Option<String>,
     },
     /// Local read-only MCP server (stdio).
     Mcp,
@@ -358,6 +368,101 @@ enum SettingsCmd {
     },
     /// Prints the current settings as JSON.
     Show,
+}
+
+/// The audio sidecar a recording import runs: `STENO_SIDECAR` (a command line), else the one installed
+/// next to this program, by `make install`, in the macOS app, or in the PATH.
+fn recording_sidecar() -> Option<SidecarSpec> {
+    if let Ok(cmd) = std::env::var("STENO_SIDECAR") {
+        let parts: Vec<String> = cmd.split_whitespace().map(String::from).collect();
+        return parts.split_first().map(|(p, a)| SidecarSpec { program: p.clone(), args: a.to_vec() });
+    }
+    steno_core::recording_import::installed_sidecar().map(|p| SidecarSpec { program: p.display().to_string(), args: vec![] })
+}
+
+/// `steno import <recording>`: transcribes the recording into a new meeting, with its progress on
+/// standard error. Ctrl+C cancels it: no meeting, no file left.
+/// The project `--project` names: its id, or its name (case-insensitive, archived ones included,
+/// the core then refusing them with its own message).
+fn project_id(core: &Core, project: Option<&str>) -> Result<Option<i64>> {
+    let Some(want) = project.map(str::trim).filter(|p| !p.is_empty()) else { return Ok(None) };
+    if let Ok(id) = want.parse::<i64>() {
+        return Ok(Some(id));
+    }
+    let lower = want.to_lowercase();
+    let mut found = core.db().list_projects(true)?.into_iter().map(|p| p.project).filter(|p| p.name.to_lowercase() == lower);
+    match (found.next(), found.next()) {
+        (Some(p), None) => Ok(Some(p.id)),
+        (Some(_), Some(_)) => bail!("plusieurs projets s'appellent « {want} » : précisez son identifiant"),
+        (None, _) => bail!("projet introuvable : {want}"),
+    }
+}
+
+async fn import_recording(mut request: steno_core::recording_import::RecordingImportRequest, project: Option<String>) -> Result<ExitCode> {
+    use steno_core::events::CoreEvent;
+    let stop = shutdown_signal()?;
+    let spec = recording_sidecar().context("moteur audio introuvable : réinstallez Sténo")?;
+    let core = open_core(Some(spec))?;
+    request.project_id = project_id(&core, project.as_deref())?;
+    let lang = core.settings().lang();
+    let tr = |fr: &str, en: &str| steno_core::i18n::tr(lang, fr, en);
+    let mut events = core.subscribe();
+    let started =
+        core.import_recording(&request).map_err(|e| anyhow::anyhow!(steno_core::i18n_messages::localize(lang, &format!("{e:#}"))))?;
+    let id = started.id.clone();
+    tokio::pin!(stop);
+    let mut stopping = false;
+    let mut last_line = String::new();
+    let end = loop {
+        let event = tokio::select! {
+            () = &mut stop, if !stopping => {
+                stopping = true;
+                eprintln!("{}", tr("Annulation…", "Cancelling…"));
+                core.cancel_recording_import(&id);
+                continue;
+            }
+            e = events.recv() => e,
+        };
+        match event {
+            Ok(CoreEvent::RecordingImport(r)) if r.id == id => {
+                if r.state != "running" {
+                    break r;
+                }
+                let stage = match r.stage.as_str() {
+                    "decode" => tr("Décodage", "Decoding"),
+                    "transcribe" => tr("Transcription", "Transcribing"),
+                    "diarize" => tr("Identification des voix", "Telling voices apart"),
+                    "saving" => tr("Enregistrement", "Saving"),
+                    _ => tr("Démarrage", "Starting"),
+                };
+                let line = if r.total > 0.0 {
+                    format!("{stage} : {:.0} %", (r.done / r.total * 100.0).clamp(0.0, 100.0))
+                } else {
+                    format!("{stage}…")
+                };
+                if line != last_line {
+                    eprintln!("{line}");
+                    last_line = line;
+                }
+            }
+            Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => bail!("{}", tr("import interrompu", "import interrupted")),
+        }
+    };
+    Ok(match end.state.as_str() {
+        "done" => {
+            outln!("{} {}", tr("Réunion importée :", "Meeting imported:"), end.meeting_id.unwrap_or_default())?;
+            ExitCode::SUCCESS
+        }
+        "cancelled" => {
+            eprintln!("{}", tr("Import annulé : aucune réunion créée.", "Import cancelled: no meeting created."));
+            ExitCode::from(INTERRUPTED)
+        }
+        _ => {
+            eprintln!("{}", end.error.unwrap_or_default());
+            ExitCode::from(1)
+        }
+    })
 }
 
 fn open_core(sidecar: Option<SidecarSpec>) -> Result<Core> {
@@ -725,7 +830,26 @@ async fn run() -> Result<ExitCode> {
             print_left_out(&core, &archive.share);
             eprintln!("{}", path.display());
         }
-        Cmd::Import { file, project, confidential, update, merge_into, password_file }
+        Cmd::Import { file, project, confidential, update, merge_into, password_file, title, date, context }
+            if steno_core::recording_import::is_recording_path(&file) =>
+        {
+            if update || merge_into.is_some() || password_file.is_some() {
+                bail!("--update, --merge-into et --password-file ne s'appliquent qu'aux fichiers Sténo");
+            }
+            let request = steno_core::recording_import::RecordingImportRequest {
+                path: std::path::absolute(&file).with_context(|| format!("impossible de lire {}", file.display()))?.display().to_string(),
+                title,
+                started_at: date,
+                project_id: None,
+                confidential,
+                context,
+            };
+            code = import_recording(request, project).await?;
+        }
+        Cmd::Import { title, date, context, .. } if title.is_some() || date.is_some() || context.is_some() => {
+            bail!("--title, --date et --context ne s'appliquent qu'aux enregistrements audio ou vidéo");
+        }
+        Cmd::Import { file, project, confidential, update, merge_into, password_file, .. }
             if steno_core::share::archive::has_archive_extension(&file) =>
         {
             if merge_into.is_some() {
@@ -734,6 +858,7 @@ async fn run() -> Result<ExitCode> {
             let bytes = steno_core::share::archive::read_file(&file)?;
             let password = password_file.as_deref().map(steno_core::share::crypt::read_password_file).transpose()?;
             let core = open_core(None)?;
+            let project = project_id(&core, project.as_deref())?;
             let options = steno_core::share::ImportOptions { project_id: project, confidential, update };
             let done = core.import_archive(&bytes, password.as_ref().map(|p| p.as_str()), &options).map_err(|e| {
                 if steno_core::share::PasswordRequired::find(&e) { e.context("archive protégée : précisez --password-file") } else { e }
@@ -741,7 +866,7 @@ async fn run() -> Result<ExitCode> {
             drop(password);
             code = print_archive_import(&core, &done)?;
         }
-        Cmd::Import { file, project, confidential, update, merge_into, password_file } => {
+        Cmd::Import { file, project, confidential, update, merge_into, password_file, .. } => {
             // Read with a bound: the size a file declares says nothing of a device or a pipe.
             let mut bytes = vec![];
             std::fs::File::open(&file)
@@ -752,6 +877,7 @@ async fn run() -> Result<ExitCode> {
             }
             let password = password_file.as_deref().map(steno_core::share::crypt::read_password_file).transpose()?;
             let core = open_core(None)?;
+            let project = project_id(&core, project.as_deref())?;
             // Decrypted once (a protected file): the preview and the import read the same plain file.
             let plain = steno_core::share::unlock(&bytes, password.as_ref().map(|p| p.as_str())).map_err(|e| {
                 if steno_core::share::PasswordRequired::find(&e) { e.context("fichier protégé : précisez --password-file") } else { e }
@@ -1306,6 +1432,7 @@ fn log_event(ev: &CoreEvent, lang: &str) -> std::io::Result<()> {
         | CoreEvent::SegmentDeleted { .. }
         | CoreEvent::SettingsChanged(_)
         | CoreEvent::LocalModel(_)
+        | CoreEvent::RecordingImport(_)
         // No window here.
         | CoreEvent::StopPrompt => Ok(()),
     }

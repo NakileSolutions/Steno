@@ -99,6 +99,8 @@ pub(crate) struct Controller {
     x11_reachable: bool,
     shutting_down: bool,
     calendar_jobs: Sender<CalendarRange>,
+    /// The `transcribe_file` in progress (one at a time): its request id and cancellation flag.
+    file_job: Arc<Mutex<Option<(String, crate::media::Cancel)>>>,
 }
 
 impl Controller {
@@ -126,6 +128,7 @@ impl Controller {
             x11_reachable: false,
             shutting_down: false,
             calendar_jobs: calendar_worker(),
+            file_job: Arc::default(),
         }
     }
 
@@ -375,6 +378,22 @@ impl Controller {
                 let pending = self.pending_stop.clone();
                 std::thread::spawn(move || retranscribe(pending, meeting_id, PathBuf::from(audio_dir), language, vocabulary, items));
             }
+            Command::TranscribeFile(request) => self.transcribe_file(request),
+            Command::CancelFile { request_id } => {
+                let job = self.file_job.lock().unwrap_or_else(|e| e.into_inner());
+                match job.as_ref() {
+                    Some((id, cancel)) if *id == request_id => {
+                        log::info(&format!("transcribe_file {request_id}: cancelling"));
+                        cancel.cancel();
+                    }
+                    // Nothing runs under that id: the core gets its answer at once.
+                    _ => log::send(&Outgoing::Error {
+                        code: ErrorCode::FileCancelled,
+                        message: "Transcription du fichier annulée.".into(),
+                        recoverable: true,
+                    }),
+                }
+            }
             Command::Permissions => {
                 self.x11_reachable = crate::x11::reachable();
                 log::send(&Outgoing::Permissions(self.permissions()));
@@ -396,6 +415,37 @@ impl Controller {
                 }
             }
             Command::Shutdown => self.shutdown("commande shutdown"),
+        }
+    }
+
+    /// Starts a `transcribe_file` on a thread of its own; a second request while one runs is refused.
+    fn transcribe_file(&mut self, request: protocol::FileRequest) {
+        let cancel = crate::media::Cancel::default();
+        {
+            let mut job = self.file_job.lock().unwrap_or_else(|e| e.into_inner());
+            if job.is_some() {
+                log::send(&Outgoing::Error {
+                    code: ErrorCode::FileFailed,
+                    message: "Une transcription de fichier est déjà en cours.".into(),
+                    recoverable: true,
+                });
+                return;
+            }
+            *job = Some((request.request_id.clone(), cancel.clone()));
+        }
+        let (job, models, active) = (self.file_job.clone(), self.models.clone(), self.session_active.clone());
+        let spawned = std::thread::Builder::new().name("steno.file".into()).spawn(move || {
+            crate::filejob::run(request, cancel, &models);
+            *job.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            unload_if_idle(&models, &active);
+        });
+        if let Err(e) = spawned {
+            *self.file_job.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            log::send(&Outgoing::Error {
+                code: ErrorCode::FileFailed,
+                message: format!("Transcription du fichier impossible : {e}"),
+                recoverable: true,
+            });
         }
     }
 

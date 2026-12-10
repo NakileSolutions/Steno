@@ -170,6 +170,25 @@ pub(crate) enum Outgoing {
         meeting_id: String,
         items: Vec<RetranscribedItem>,
     },
+    /// Progress of a `transcribe_file`: `stage` is one of `FILE_STAGES`, seconds of the file.
+    FileProgress {
+        request_id: String,
+        stage: &'static str,
+        done: f64,
+        total: f64,
+    },
+    /// A sentence of the file, timed from its start.
+    FileSegment {
+        request_id: String,
+        t0: f64,
+        t1: f64,
+        text: String,
+    },
+    FileDone {
+        request_id: String,
+        duration: f64,
+        turns: Vec<Turn>,
+    },
     Error {
         code: ErrorCode,
         message: String,
@@ -207,6 +226,19 @@ impl Outgoing {
             Outgoing::Calendar { events } => json!({"type": "calendar", "events": events}),
             Outgoing::Retranscription { meeting_id, items } => {
                 json!({"type": "retranscription", "meeting_id": meeting_id, "items": items})
+            }
+            Outgoing::FileProgress { request_id, stage, done, total } => json!({
+                "type": "file_progress",
+                "request_id": request_id,
+                "stage": stage,
+                "done": round(*done, 2),
+                "total": round(*total, 2),
+            }),
+            Outgoing::FileSegment { request_id, t0, t1, text } => {
+                json!({"type": "file_segment", "request_id": request_id, "t0": round(*t0, 2), "t1": round(*t1, 2), "text": text})
+            }
+            Outgoing::FileDone { request_id, duration, turns } => {
+                json!({"type": "file_done", "request_id": request_id, "duration": round(*duration, 2), "turns": turns})
             }
             Outgoing::Error { code, message, recoverable } => {
                 json!({"type": "error", "code": code, "message": message, "recoverable": recoverable})
@@ -271,10 +303,24 @@ pub(crate) enum Command {
     WakeTest { seconds: f64 },
     Diarize { meeting_id: String, audio_dir: String, file: String },
     Retranscribe { meeting_id: String, audio_dir: String, language: String, vocabulary: Vec<String>, items: Vec<RetranscribeItem> },
+    TranscribeFile(FileRequest),
+    CancelFile { request_id: String },
     Permissions,
     CalendarEvents { from: Option<jiff::Timestamp>, to: Option<jiff::Timestamp> },
     RequestPermission(String),
     Shutdown,
+}
+
+/// A `transcribe_file` request: `file` and `audio_dir` are absolute paths.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FileRequest {
+    pub request_id: String,
+    pub file: String,
+    pub audio_dir: String,
+    /// ISO code, lowercase.
+    pub language: String,
+    pub vocabulary: Vec<String>,
+    pub diarize: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -480,6 +526,21 @@ pub(crate) fn parse(line: &str) -> Result<Command, ParseError> {
                 return Err(f.bad("items"));
             }
             Ok(Command::Retranscribe { meeting_id, audio_dir, language, vocabulary, items })
+        }
+        "transcribe_file" => {
+            let request_id = f.string("request_id")?.filter(|s| !s.trim().is_empty()).ok_or_else(|| f.bad("request_id"))?;
+            let absolute = |k: &str| f.string(k)?.filter(|s| s.starts_with('/')).ok_or_else(|| f.bad(k));
+            let file = absolute("file")?;
+            let audio_dir = absolute("audio_dir")?;
+            let language =
+                f.string("language")?.map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty()).ok_or_else(|| f.bad("language"))?;
+            let vocabulary = unique_trimmed(&f.strings("vocabulary")?.unwrap_or_default());
+            let diarize = f.boolean("diarize")?.unwrap_or(false);
+            Ok(Command::TranscribeFile(FileRequest { request_id, file, audio_dir, language, vocabulary, diarize }))
+        }
+        "cancel_file" => {
+            let request_id = f.string("request_id")?.filter(|s| !s.trim().is_empty()).ok_or_else(|| f.bad("request_id"))?;
+            Ok(Command::CancelFile { request_id })
         }
         "permissions" => Ok(Command::Permissions),
         "calendar_events" => {

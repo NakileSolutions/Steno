@@ -44,6 +44,11 @@ pub const COMMANDS: &[&str] = &[
     "save_meeting_file",
     "open_meeting_file",
     "take_opened_files",
+    "pick_recording",
+    "inspect_recording",
+    "import_recording",
+    "cancel_recording_import",
+    "recording_import",
     "preview_share_selection",
     "export_selection_archive",
     "save_selection_archive",
@@ -436,6 +441,28 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         }
         // Files the OS asks the app to open: none outside the app.
         "take_opened_files" => ok(Vec::<String>::new()),
+        // No file picker outside the app: the interface offers to type the path.
+        "pick_recording" => ok(Value::Null),
+        "inspect_recording" => {
+            let (c, path) = (core.clone(), a.s("path")?);
+            ok(blocking(move || c.inspect_recording(&path)).await?.map_err(e)?)
+        }
+        "import_recording" => {
+            let request = crate::recording_import::RecordingImportRequest {
+                path: a.s("path")?,
+                title: a.opt("title")?,
+                started_at: a.opt("startedAt")?,
+                project_id: a.opt("projectId")?,
+                confidential: a.opt("confidential")?.unwrap_or(false),
+                context: a.opt("context")?,
+            };
+            ok(core.import_recording(&request).map_err(e)?)
+        }
+        "cancel_recording_import" => {
+            core.cancel_recording_import(&a.s("id")?);
+            ok(Value::Null)
+        }
+        "recording_import" => ok(core.recording_import()),
         // Several meetings or projects shared at once: a `.zip` of `.steno` files, in base64 (the
         // same rules as one file: blocking work, a password wiped once used).
         "preview_share_selection" => {
