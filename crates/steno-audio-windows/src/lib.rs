@@ -4,9 +4,11 @@
 //! end-of-meeting retranscription. Same JSON lines protocol as the macOS and Linux sidecars
 //! (docs/contracts.md §2); logs on stderr only.
 //!
-//! The pure logic below is built and tested on every system. The capture, the devices, the
-//! processes and the protocol controller are Windows only (`cfg(windows)`).
+//! The pure logic below (call detection and titles included) is built and tested on every
+//! system. The capture, the devices, the processes, the windows and the protocol controller
+//! are Windows only (`cfg(windows)`).
 
+pub mod calls;
 pub mod convert;
 pub mod endpoints;
 pub mod fallback;
@@ -28,6 +30,8 @@ mod session;
 mod stream;
 #[cfg(windows)]
 mod tools;
+#[cfg(windows)]
+mod window_titles;
 
 #[cfg(windows)]
 mod cli {
@@ -45,6 +49,9 @@ Usage:
   steno-audio --spike-transcribe <file.wav>     transcribes a file, time per sentence
   steno-audio --list-audio-processes [--apps teams,slack]
                                                  the apps' root processes and the playing audio sessions
+  steno-audio --list-calls [--apps teams,slack] the processes recording a microphone, the apps in a call,
+                                                 their windows and the call title found (all known apps
+                                                 by default)
   steno-audio --list-devices                    microphones and outputs with their id
                                                  (values of input_device / set_input / play)
   steno-audio --prefetch-models                 downloads and prepares the models
@@ -101,6 +108,9 @@ Environment variables:
             }
             Some("--list-devices") => crate::tools::list_devices(),
             Some("--list-audio-processes") => with_apps(&args[1..], &crate::tools::list_audio_processes),
+            // Every known app by default: the point is to see which one a call is found in.
+            Some("--list-calls") if args.len() == 1 => crate::tools::list_calls(&WatchedApp::catalog()),
+            Some("--list-calls") => with_apps(&args[1..], &crate::tools::list_calls),
             Some("--prefetch-models") => match steno_audio_common::models::prefetch() {
                 Ok(()) => 0,
                 Err(e) => {

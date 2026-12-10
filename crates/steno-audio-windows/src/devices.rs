@@ -137,3 +137,34 @@ pub(crate) fn meters() -> anyhow::Result<(Vec<SessionMeter>, HashMap<String, f32
 pub(crate) fn default_output_id() -> Option<String> {
     DeviceEnumerator::new().and_then(|e| e.get_default_device(Direction::Render)).and_then(|d| d.get_id()).ok()
 }
+
+/// A process that records a microphone right now: an active audio session on a capture
+/// endpoint (`IAudioSessionManager2`).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RecordingSession {
+    pub pid: u32,
+    /// The microphone's name, for the diagnostics.
+    pub device: String,
+}
+
+/// The active capture sessions of every active microphone. A session shared by several
+/// processes has no single process id and is skipped. COM must be initialised on this thread.
+pub(crate) fn recording_sessions() -> anyhow::Result<Vec<RecordingSession>> {
+    let enumerator = DeviceEnumerator::new()?;
+    let mut out = Vec::new();
+    for device in &enumerator.get_device_collection(Direction::Capture)? {
+        let Ok(device) = device else { continue };
+        let Ok(list) = device.get_iaudiosessionmanager().and_then(|m| m.get_audiosessionenumerator()) else { continue };
+        let mut name: Option<String> = None;
+        for control in &list {
+            let Ok(control) = control else { continue };
+            if control.get_state().ok() != Some(SessionState::Active) {
+                continue;
+            }
+            let Ok(pid) = control.get_process_id() else { continue };
+            let device = name.get_or_insert_with(|| device.get_friendlyname().unwrap_or_default()).clone();
+            out.push(RecordingSession { pid, device });
+        }
+    }
+    Ok(out)
+}

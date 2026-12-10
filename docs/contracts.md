@@ -595,8 +595,20 @@ models, `retranscribe`, `diarize`, `transcribe_file`, the draining rules above);
   executable name of the running processes (`ms-teams.exe`, `chrome.exe`). A process whose
   parent belongs to the same app is not a root: each app's root processes are captured with
   their whole process tree, so helpers (`ms-teams_modulehost.exe`, renderers) are included.
-- **Call detection and window titles**: not yet (issue #962): no `call` or `call_title` event;
-  the core starts a capture from the user's action.
+- **`call`**: every 2 s, the active audio sessions of every microphone (`IAudioSessionManager2`)
+  give the processes recording one; each belongs to the watched app its executable name matches,
+  or that of its first matching ancestor (Toolhelp parent chain, 16 levels). Sténo's own process
+  is never an app's. Same rules as Linux: `active: true` as soon as an app records, `false` after
+  two scans in a row without it, one state per app, a call in an app removed by `watch` ends at
+  once. WebView2 processes (`msedgewebview2.exe`) never match a prefix by name: they belong to the
+  app that started them only.
+- **`call.title`**: the visible top-level windows (`EnumWindows`, `GetWindowTextW`) of the app's
+  processes and their descendants, read at the start and until a title is found (then
+  `call` is sent again with it, and the title is kept for the whole call), picked with the same
+  heuristics as Linux (Teams' meeting window, Slack's huddle, Zoom's meeting window, the browser's
+  active tab for Google Meet, else the foreground window). The app's main window is its back-most
+  window without an owner. Zero-width characters and Edge's "and N more pages" are removed
+  first. No permission needed; `null` when no window gives one.
 - **`them` capture**: WASAPI process loopback of each root process of the apps of `start.apps`
   (all watched apps when empty), mixed; the processes are looked at every second, so an app
   started or restarted during the capture is added, and a capture that ends is opened again

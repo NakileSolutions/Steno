@@ -40,8 +40,8 @@ crossbeam-channel = "0.5"
 # microphone, device lists and change notifications, audio session meters. `cpal` only captures
 # a whole device. Its `windows` dependency is the version already in the tree (Tauri).
 wasapi = "0.28"
-# The few calls `wasapi` does not wrap: endpoint form factor and bus (`devices.rs`) and the
-# process list (`processes.rs`). Same version as `wasapi` and Tauri use.
+# The few calls `wasapi` does not wrap: endpoint form factor and bus (`devices.rs`), the
+# process list (`processes.rs`) and the call apps' window titles (`window_titles.rs`). Same version as `wasapi` and Tauri use.
 windows = { version = "0.62", features = [
     "Win32_Devices_FunctionDiscovery",
     "Win32_Foundation",
@@ -51,6 +51,7 @@ windows = { version = "0.62", features = [
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Variant",
     "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 # Microphone privacy settings (read only), safe API. Already in the tree (Tauri).
 windows-registry = "0.6"

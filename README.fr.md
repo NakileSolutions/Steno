@@ -743,8 +743,8 @@ facturation à l'usage sans votre accord.
 
 **Windows ?** Pas encore pris en charge : le portage est en cours. Un sidecar audio Windows
 existe (`crates/steno-audio-windows` : capture WASAPI de l'application d'appel et du micro, mêmes
-modèles de transcription) mais n'a pas encore tourné sur une vraie machine, n'a pas d'annulation
-d'écho et ne détecte pas encore les appels. Ce que demande le portage, avec des mesures des
+modèles de transcription, détection des appels et de leur titre) mais n'a pas encore tourné sur
+une vraie machine et n'a pas d'annulation d'écho. Ce que demande le portage, avec des mesures des
 modèles de transcription sous Windows, est décrit dans
 [`docs/spikes.md`, S6](docs/spikes.md#s6--windows-issue-946) (en anglais).
 

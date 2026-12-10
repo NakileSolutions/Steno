@@ -656,10 +656,6 @@ static TABLE: &[(&str, &str)] = &[
         "runtime WebView2 absent : l'interface de Sténo ne peut pas s'afficher",
         "WebView2 runtime missing: Sténo's interface cannot be shown",
     ),
-    (
-        "les appels ne sont pas encore détectés sous Windows : l'écoute se démarre à la main",
-        "calls are not detected on Windows yet: start listening by hand",
-    ),
     ("Annulation d'écho", "Echo cancellation"),
     (
         "pas encore disponible sous Windows : avec des haut-parleurs, le micro entend aussi les participants",

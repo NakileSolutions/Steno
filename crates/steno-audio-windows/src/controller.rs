@@ -4,8 +4,8 @@
 //! notifications, streams Windows ended, and a timer. Long jobs (wake word test, diarization,
 //! retranscription, recording import) run on threads of their own (`steno_audio_common::jobs`).
 //!
-//! Not here yet (issue #962): call detection (`call` events) and window titles; `watch` only
-//! sets the apps a `start` captures.
+//! The timer also looks for calls every 2 s, capturing or not (`calls.rs`): `watch` sets the
+//! apps whose calls are announced and that a `start` captures.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,6 +22,7 @@ use steno_audio_common::session::SessionConfig;
 use steno_protocol::{AudioDevices, CaptureState, ErrorCode, PermissionValue};
 use wasapi::DeviceEventRegistration;
 
+use crate::calls::{self, CallEvent, CallTracker};
 use crate::devices::{self, DeviceSnapshot, DevicesChanged};
 use crate::session::Session;
 use crate::stream::{self, Ended, Source};
@@ -35,6 +36,8 @@ const IDLE_TICK: Duration = Duration::from_secs(1);
 const SCAN_EVERY: Duration = Duration::from_secs(1);
 /// Device notifications come in bursts (a headset is several endpoints).
 const DEVICES_DEBOUNCE: Duration = Duration::from_millis(300);
+/// How often the microphones' sessions are looked at for calls (as on Linux).
+const CALL_SCAN_EVERY: Duration = Duration::from_secs(2);
 
 fn tick_interval(session: bool, devices_due: bool) -> Duration {
     if session || devices_due { TICK } else { IDLE_TICK }
@@ -59,6 +62,8 @@ pub(crate) struct Controller {
     last_devices: Option<AudioDevices>,
     devices_due: Option<Instant>,
     next_scan: Instant,
+    calls: CallTracker,
+    next_call_scan: Instant,
     shutting_down: bool,
     file_jobs: FileJobs,
 }
@@ -93,6 +98,8 @@ impl Controller {
             last_devices: None,
             devices_due: None,
             next_scan: Instant::now(),
+            calls: CallTracker::default(),
+            next_call_scan: Instant::now(),
             shutting_down: false,
             file_jobs: FileJobs::default(),
         }
@@ -193,6 +200,10 @@ impl Controller {
                 }
             }
         }
+        if now >= self.next_call_scan {
+            self.next_call_scan = now + CALL_SCAN_EVERY;
+            self.scan_calls();
+        }
         let Some(s) = self.session.clone() else { return };
         if s.mic_due(now) {
             self.refresh_devices();
@@ -209,6 +220,36 @@ impl Controller {
             };
             s.update_targets(self.targets(&procs), now);
             s.watch_silence(&procs, now);
+        }
+    }
+
+    /// Looks for calls in the watched apps and sends a `call` event for each change. The
+    /// process list is only read when some other process records a microphone, and the windows
+    /// only when a call needs a title.
+    fn scan_calls(&mut self) {
+        let recording: Vec<u32> = devices::recording_sessions()
+            .unwrap_or_else(|e| {
+                log::debug(&format!("microphone sessions: {e:#}"));
+                vec![]
+            })
+            .into_iter()
+            .map(|s| s.pid)
+            .collect();
+        let self_pid = std::process::id();
+        let procs = if calls::needs_processes(&recording, self_pid) {
+            crate::processes::snapshot().unwrap_or_else(|e| {
+                log::debug(&format!("process list: {e:#}"));
+                vec![]
+            })
+        } else {
+            vec![]
+        };
+        let activity = calls::activity(&recording, &procs, &self.watched, self_pid);
+        let mut windows = None;
+        let events =
+            self.calls.update(&activity, |app| calls::call_title(app, windows.get_or_insert_with(crate::window_titles::top_level_windows)));
+        for e in events {
+            announce(&e);
         }
     }
 
@@ -241,7 +282,12 @@ impl Controller {
                     "watched apps: {}",
                     if apps.is_empty() { "none".into() } else { apps.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(", ") }
                 ));
+                for e in self.calls.set_apps(&self.watched, &apps) {
+                    log::info(&format!("{} no longer watched during a call: end of the call announced", e.app().name));
+                    log::send(&e.message());
+                }
                 self.watched = apps;
+                self.next_call_scan = Instant::now();
             }
             Command::Start(o) => self.start(o),
             Command::SetInput(sel) => {
@@ -455,6 +501,22 @@ impl Controller {
             }
         }
     }
+}
+
+/// Logs a call event (never the title at INFO: it is often the meeting's name, and steno.log
+/// ends up in bug reports) and sends it.
+fn announce(e: &CallEvent) {
+    match e {
+        CallEvent::Started { app, title } => {
+            log::info(&steno_audio_common::calls::call_started_line(&app.name, title.as_deref()));
+            if let Some(title) = title {
+                log::debug(&format!("call {}: window title « {title} »", app.name));
+            }
+        }
+        CallEvent::TitleFound { app, title } => log::debug(&format!("call {}: window title found « {title} »", app.name)),
+        CallEvent::Ended { app } => log::info(&format!("end of the call {}", app.name)),
+    }
+    log::send(&e.message());
 }
 
 #[cfg(test)]

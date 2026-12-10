@@ -17,6 +17,15 @@ type-checked, not yet run on a real machine (issue #958 checks Teams capture the
   captured too.
 - **Microphone**: shared-mode WASAPI on the chosen endpoint (or the default one, followed when it
   changes), reopened when it is unplugged or `set_input` changes it.
+- **Call detection**: every 2 s, the active audio sessions of the microphones give the processes
+  that record one; each is tied to a watched app by its executable name or its parent chain. A
+  call starts as soon as an app records, and ends after two scans in a row without it (the same
+  rules as on Linux). WebView2 processes (`msedgewebview2.exe`, shared by Teams, Outlook and
+  others) only belong to the app that started them.
+- **Call title**: the visible windows of the app's processes (`EnumWindows`), read when the call
+  starts and until a title is found, with the shared heuristics: Teams' meeting window, Slack's
+  huddle, Zoom's meeting, a browser's active tab (Google Meet). Edge's "and N more pages" is
+  removed. No permission needed; `null` when no window says it.
 - **Devices**: `devices` is sent again on every device change (WASAPI notifications).
 - **Permissions**: the microphone from the privacy settings in the registry;
   `request_permission` opens Settings › Privacy & security › Microphone.
@@ -30,8 +39,9 @@ type-checked, not yet run on a real machine (issue #958 checks Teams capture the
   `start`; on loudspeakers the microphone also hears the participants, and only the core's echo
   filter drops their repeated sentences. A headset avoids it. The `aec` feature turns it back on
   once the crate builds.
-- **Call detection and window titles** (#962), **calendar** (`calendar_events` answers an empty
-  list).
+- **Calendar** (`calendar_events` answers an empty list).
+- **Call titles from UI Automation**: a browser's title is its active tab only, so a Meet tab
+  behind another tab gives no title.
 
 ## Build
 
@@ -43,7 +53,8 @@ By hand: `RUSTFLAGS="-C target-feature=+crt-static" cargo build --release -p ste
 --target x86_64-pc-windows-msvc`. The static C runtime is required by sherpa-onnx's Windows
 library; `--target` keeps the flag off build scripts and the rest of the workspace. On macOS and
 Linux the crate builds a binary that only says it is for Windows, and its pure logic (sample
-conversion, root processes, silence fallback, endpoint types, privacy values, messages) is
+conversion, root processes, call detection and titles, silence fallback, endpoint types, privacy
+values, messages) is
 tested there too.
 
 ## Checking capture on a real machine
@@ -51,6 +62,7 @@ tested there too.
 ```sh
 steno-audio --list-devices
 steno-audio --list-audio-processes --apps teams,meet   # root processes, playing sessions and their peak
+steno-audio --list-calls                  # processes recording a microphone, apps in a call, their windows and title
 steno-audio --spike-record 30 C:\Temp\steno --apps teams   # me.wav and them.wav, levels every second
 ```
 
@@ -70,5 +82,6 @@ steno-audio --spike-record 30 C:\Temp\steno --apps teams   # me.wav and them.wav
 `controller.rs` (protocol loop), `session.rs` (streams of a capture, around
 `steno_audio_common::session`), `stream.rs` (one WASAPI capture thread), `devices.rs` (endpoints,
 notifications, meters), `processes.rs` (Toolhelp snapshot), `privacy_settings.rs` (registry),
-`tools.rs` (command-line diagnostics); pure, tested everywhere: `convert.rs`, `targets.rs`,
-`fallback.rs`, `endpoints.rs`, `privacy.rs`, `messages.rs`.
+`window_titles.rs` (top-level windows), `tools.rs` (command-line diagnostics); pure, tested
+everywhere: `convert.rs`, `targets.rs`, `calls.rs`, `fallback.rs`, `endpoints.rs`, `privacy.rs`,
+`messages.rs`.

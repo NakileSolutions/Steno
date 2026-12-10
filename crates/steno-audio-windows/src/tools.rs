@@ -1,4 +1,5 @@
-//! Command-line diagnostics: the devices, the call apps' processes and audio sessions, and a
+//! Command-line diagnostics: the devices, the call apps' processes and audio sessions, call
+//! detection and titles (`--list-calls`, issue #962), and a
 //! recording of both channels (`--spike-record`), to check capture on a real machine (issue
 //! #958) without the app.
 
@@ -9,7 +10,7 @@ use std::time::{Duration, Instant};
 use steno_audio_common::protocol::WatchedApp;
 
 use crate::stream::{self, Source};
-use crate::targets;
+use crate::{calls, targets};
 
 pub(crate) fn list_devices() -> i32 {
     let _ = wasapi::initialize_mta();
@@ -69,6 +70,58 @@ pub(crate) fn list_audio_processes(apps: &[WatchedApp]) -> i32 {
             }
         }
         Err(e) => eprintln!("ERROR: audio sessions: {e:#}"),
+    }
+    0
+}
+
+/// What call detection sees right now: the processes that record a microphone and their app,
+/// each watched app's state, its windows and the title the heuristics pick. Prints window
+/// titles, so only on this terminal: they never go to the log.
+pub(crate) fn list_calls(apps: &[WatchedApp]) -> i32 {
+    let _ = wasapi::initialize_mta();
+    let procs = match crate::processes::snapshot() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("ERROR: process list: {e:#}");
+            return 1;
+        }
+    };
+    let sessions = crate::devices::recording_sessions().unwrap_or_else(|e| {
+        eprintln!("ERROR: microphone sessions: {e:#}");
+        vec![]
+    });
+    let exe = |pid: u32| procs.iter().find(|p| p.pid == pid).map_or("?", |p| p.exe.as_str());
+    let table = targets::proc_table(&procs);
+    println!("Processes recording a microphone:");
+    if sessions.is_empty() {
+        println!("  none");
+    }
+    for s in &sessions {
+        let app = targets::session_owner(s.pid, &table, apps).map_or("-", |a| a.id.as_str());
+        println!("  {:<8} {:<32} app {:<10} microphone {}", s.pid, exe(s.pid), app, s.device);
+    }
+    let recording: Vec<u32> = sessions.iter().map(|s| s.pid).collect();
+    let windows = crate::window_titles::top_level_windows();
+    for a in calls::activity(&recording, &procs, apps, std::process::id()) {
+        println!(
+            "{} ({}): {}, {} process(es)",
+            a.app.name,
+            a.app.id,
+            if a.input_active { "in a call (records the microphone)" } else { "no call" },
+            a.pids.len()
+        );
+        for w in calls::candidates(&windows, &a.pids) {
+            println!(
+                "  window{}{} « {} »",
+                if w.is_main { " [main]" } else { "" },
+                if w.is_focused { " [foreground]" } else { "" },
+                w.title
+            );
+        }
+        match calls::call_title(&a, &windows) {
+            Some(t) => println!("  call title: « {t} »"),
+            None => println!("  call title: none found"),
+        }
     }
     0
 }

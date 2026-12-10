@@ -129,9 +129,10 @@ AppIndicator icon, clicking on notifications.
   shared-mode microphone, device lists and change notifications, microphone privacy setting, the
   shared transcription pipeline. Falls back to the whole output when an app's own capture stays
   silent while it plays (`STENO_TAP_MODE=global` forces it). No echo cancellation: WebRTC AEC3
-  does not build with MSVC (logged at `start`; a headset avoids the echo). No call detection or
-  window titles yet (#962). `make sidecar` under Git Bash builds it with `+crt-static`;
-  `steno-audio --spike-record 30 <folder>`, `--list-audio-processes` and `--list-devices` check
+  does not build with MSVC (logged at `start`; a headset avoids the echo). Call detection (the
+  microphones' audio sessions → process → parent chain → watched app) and call titles (top-level
+  windows, the shared heuristics) since #962, not run on a real machine either. `make sidecar` under Git Bash builds it with `+crt-static`;
+  `steno-audio --spike-record 30 <folder>`, `--list-audio-processes`, `--list-calls` and `--list-devices` check
   capture on a real machine (#958).
 - **App build** (#968): `make sidecar-placeholder` writes `binaries/steno-audio-<triple>.exe` and
   `steno-llm-<triple>.exe` under Git Bash (or create two empty files with those names): tauri-build

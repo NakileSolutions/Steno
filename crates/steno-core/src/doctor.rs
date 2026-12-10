@@ -331,19 +331,15 @@ pub(crate) fn windows_sidecar_item(found: Option<&std::path::Path>) -> DoctorIte
     }
 }
 
-/// What the Windows sidecar does not do yet: detect calls (#962) and cancel echo (WebRTC AEC3
-/// does not build with MSVC).
+/// What the Windows sidecar does not do yet: cancel echo (WebRTC AEC3 does not build with MSVC).
 #[cfg_attr(not(windows), allow(dead_code, reason = "only used by the Windows checks"))]
-pub(crate) fn windows_capture_items() -> [DoctorItem; 2] {
-    [
-        item("Apps de visio", "warn", "les appels ne sont pas encore détectés sous Windows : l'écoute se démarre à la main", None),
-        item(
-            "Annulation d'écho",
-            "warn",
-            "pas encore disponible sous Windows : avec des haut-parleurs, le micro entend aussi les participants",
-            Some("Utiliser un casque pendant les appels."),
-        ),
-    ]
+pub(crate) fn windows_capture_items() -> [DoctorItem; 1] {
+    [item(
+        "Annulation d'écho",
+        "warn",
+        "pas encore disponible sous Windows : avec des haut-parleurs, le micro entend aussi les participants",
+        Some("Utiliser un casque pendant les appels."),
+    )]
 }
 
 /// Windows checks: build, WebView2 runtime, watched call apps, audio sidecar.
