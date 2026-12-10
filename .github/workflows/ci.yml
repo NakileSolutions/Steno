@@ -318,7 +318,7 @@ jobs:
           else
             echo "macos=false" >> "$GITHUB_OUTPUT"
           fi
-          if grep -qE '^(fixtures/protocol/|crates/steno-(core|protocol|cli|llm|audio-windows)/|app/src-tauri/|app/ui/package(-lock)?\.json$|Cargo\.(toml|lock)$|\.cargo/|\.github/workflows/ci\.yml$)' <<< "$files"; then
+          if grep -qE '^(fixtures/protocol/|crates/steno-(core|protocol|cli|llm|audio-common|audio-windows)/|app/src-tauri/|app/ui/package(-lock)?\.json$|Makefile$|Cargo\.(toml|lock)$|\.cargo/|\.github/workflows/ci\.yml$)' <<< "$files"; then
             echo "windows=true" >> "$GITHUB_OUTPUT"
           else
             echo "windows=false" >> "$GITHUB_OUTPUT"
@@ -383,29 +383,30 @@ jobs:
   # Windows (issue #946, docs/spikes.md S6): what builds on Windows today, so that a regression
   # there is seen as the port goes on. Runs only when a pull request or a push to main touches
   # the shared crates, the app, the Windows sidecar, the protocol golden files, the workspace
-  # manifest, lockfile or Cargo configuration, the UI's dependencies or this workflow (the
-  # `changes` job), and on demand.
-  # Covered: the UI (types, unit tests) and the crates that build, pass clippy and pass their
-  # tests on Windows: the protocol, the local AI helper, the core and the CLI. Tests that drive
-  # a shell script (fake sidecars, release scripts) or check Unix behaviour (file modes,
-  # signals) are `cfg(unix)`. Not covered yet, each to be added here by the issue that makes it
-  # pass:
+  # manifest, lockfile or Cargo configuration, the Makefile, the UI's dependencies or this
+  # workflow (the `changes` job), and on demand.
+  # Covered: the UI (types, unit tests, production build) and the crates that build, pass clippy
+  # and pass their tests on Windows: the protocol, the local AI helper, the core, the CLI, the
+  # shared audio crate (with and without its `speech` feature) and the app (built with the `.exe`
+  # sidecar placeholders that `bundle.externalBin` needs). Tests that drive a shell script (fake
+  # sidecars, release scripts) or check Unix behaviour (file modes, signals) are `cfg(unix)`.
+  # Not covered yet, each to be added here by the issue that makes it pass:
   # - the tests that run the fake agent CLIs (fixtures/fake-bin, sh scripts: most of the CLI's
   #   acceptance tests) are ignored on Windows, and the custom command's tests
   #   (agents::custom::tests, `sh -c`) skipped below, until #967 makes them run there.
-  # - the core's own unit-test target under clippy: helpers of the kept-audio tests are unused
-  #   on Windows until the kept audio is encoded there (#968). Its integration tests are linted,
-  #   and the unit tests run, with warnings allowed for that step only.
-  # - steno-app: needs `.exe` sidecar placeholders (`bundle.externalBin`) and the built UI.
+  # - three steno-app tests that fail on Windows, skipped below (#968), and the app actually
+  #   started and used (#968).
   # - steno-audio-linux: the Linux sidecar, never shipped on Windows, where its manifest has
-  #   unused dependencies. The shared audio crate (#960) and steno-audio-windows (#961) go here.
+  #   unused dependencies. steno-audio-windows (#961) goes here.
   # The lint job runs cargo-deny for the Windows target too (deny.toml).
   windows:
-    name: Shared crates, core, CLI and UI (Windows)
+    name: Shared crates, core, CLI, app and UI (Windows)
     needs: changes
     if: needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
+    env:
+      PACKAGES: -p steno-protocol -p steno-llm -p steno-core -p steno-cli -p steno-audio-common -p steno-app
     defaults:
       run:
         shell: bash
@@ -420,10 +421,44 @@ jobs:
           toolchain: "1.100.1" # exact version, bumped on purpose: CONTRIBUTING.md
           components: clippy
       # Keeps the compiled dependencies and llama.cpp (built by steno-llm's build script with
-      # the runner's CMake, MSVC and LLVM): about 10 minutes from a cold cache.
+      # the runner's CMake, MSVC and LLVM). The speech build's own target folder
+      # (target/crt-static, below) is kept with it. The job takes about 24 minutes from a cold
+      # cache, 10 from a warm one.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ hashFiles('Cargo.toml', '.cargo/config.toml') }}
+          # `app-`: the job builds more than before (app, shared audio crate), which a cache hit
+          # on the old key would never save.
+          key: app-${{ hashFiles('Cargo.toml', '.cargo/config.toml') }}
+      # As in the linux job: rust-cache keeps target/sherpa-onnx-prebuilt's folders without their
+      # files, which sherpa-onnx-sys's build script would take for an unpacked library.
+      - name: Drop the sherpa-onnx folder the cache emptied
+        run: rm -rf target/sherpa-onnx-prebuilt
+      # sherpa-onnx's prebuilt Windows libraries (`speech` feature): a 128 MB archive that its
+      # build script downloads when it runs (first build, lockfile update). Fetched once per
+      # sherpa-onnx version and handed to the build script (SHERPA_ONNX_ARCHIVE_DIR).
+      - name: sherpa-onnx version
+        id: sherpa
+        run: |
+          version=$(grep -A1 '^name = "sherpa-onnx-sys"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
+          [ -n "$version" ] || { echo "::error::sherpa-onnx-sys not found in Cargo.lock"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "archive=sherpa-onnx-v$version-win-x64-static-MT-Release-lib.tar.bz2" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/sherpa-onnx-archive
+          key: ${{ steps.sherpa.outputs.archive }}
+      - name: sherpa-onnx libraries
+        env:
+          VERSION: ${{ steps.sherpa.outputs.version }}
+          ARCHIVE: ${{ steps.sherpa.outputs.archive }}
+        run: |
+          dir=~/sherpa-onnx-archive
+          if [ ! -f "$dir/$ARCHIVE" ]; then
+            mkdir -p "$dir"
+            curl -fsSL --retry 3 -o "$dir/$ARCHIVE" "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$VERSION/$ARCHIVE"
+          fi
+          ls -l "$dir"
+          echo "SHERPA_ONNX_ARCHIVE_DIR=$(cygpath -w "$dir")" >> "$GITHUB_ENV"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           # The newest 26.x, not the one cached on the runner: security releases apply at once.
@@ -431,27 +466,45 @@ jobs:
           check-latest: true
           cache: npm
           cache-dependency-path: app/ui/package-lock.json
-      - name: UI (dependencies, checks, unit tests)
+      # The build gives app/ui/dist, which steno-app embeds (tauri.conf.json, frontendDist).
+      - name: UI (dependencies, checks, unit tests, build)
         working-directory: app/ui
-        run: npm ci && npm run check && npm run test:unit
-      - name: clippy (protocol, local AI helper, core, CLI)
-        run: |
-          cargo clippy -p steno-protocol -p steno-llm -p steno-cli --all-targets --locked -- -D warnings
-          cargo clippy -p steno-core --lib --bins --test '*' --locked -- -D warnings
+        run: npm ci && npm run check && npm run test:unit && npm run build
+      # `.exe` placeholders for `bundle.externalBin`, which tauri-build copies (Makefile).
+      - name: Sidecar placeholders
+        run: make sidecar-placeholder && ls -l app/src-tauri/binaries
+      # Every cargo command below names the same packages: a different set unifies the
+      # dependencies' features differently and rebuilds them.
+      - name: clippy (protocol, local AI helper, core, CLI, shared audio crate, app)
+        run: cargo clippy $PACKAGES --all-targets --locked -- -D warnings
       # As on Linux: updates::tests::real_version_tag_verified needs this published, signed tag.
       - name: Release tag for the update signature test
         run: git fetch --depth=1 --no-tags origin tag v0.2.2
-      - name: Build and test (protocol, local AI helper)
-        run: |
-          cargo build -p steno-protocol -p steno-llm --locked
-          cargo test -p steno-protocol -p steno-llm --locked
-      - name: Test (core, CLI)
+      - name: Build and test (protocol, local AI helper, core, CLI, shared audio crate, app)
         env:
-          CARGO_BUILD_WARNINGS: warn # the core's unit-test target, see above (#968)
           # The tests expect the default language, French, as Linux runners give it (`C.UTF-8`);
           # the Windows runner's locale is en-US, which Sténo now reads.
           LANGUAGE: fr
-        run: cargo test -p steno-core -p steno-cli --locked --no-fail-fast -- --skip agents::custom::tests
+        # Skipped: the custom command's tests (`sh -c`, #967, above) and three steno-app tests
+        # that fail on Windows (#968): `opened` keeps no file passed on the command line, and the
+        # startup error test expects a `/` path separator.
+        run: |
+          cargo build $PACKAGES --locked
+          cargo test $PACKAGES --locked --no-fail-fast -- --skip agents::custom::tests \
+            --skip opened::tests::only_existing_steno_files_are_kept \
+            --skip opened::tests::at_most_a_few_files_wait_without_repeats \
+            --skip tests::startup_error_message_has_cause_and_log
+      # sherpa-onnx's prebuilt libraries use the static C runtime: the speech code is built with
+      # `+crt-static` and an explicit `--target` (crates/steno-audio-common/src/lib.rs), in its
+      # own target folder so that these flags do not rebuild everything above. Doctests are
+      # built by rustdoc, which reads RUSTDOCFLAGS instead.
+      - name: Shared audio crate with speech models (clippy, test)
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+          RUSTDOCFLAGS: -C target-feature=+crt-static
+        run: |
+          cargo clippy -p steno-audio-common --features speech --all-targets --target x86_64-pc-windows-msvc --target-dir target/crt-static --locked -- -D warnings
+          cargo test -p steno-audio-common --features speech --target x86_64-pc-windows-msvc --target-dir target/crt-static --locked
 
   # scripts/install.sh ships with each release to every new user (README): run it for real, as a new
   # user would, against the latest published release, on a fresh Ubuntu 22.04 (the oldest glibc

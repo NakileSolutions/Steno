@@ -67,8 +67,10 @@ only when the change touches macOS code (the Swift sidecar, the Tauri app, the c
 protocol: see the `changes` job in `.github/workflows/ci.yml`) or when started by hand; it
 never captures real audio. Check that the macOS job ran and passed, and try capture changes on
 a real Mac. A change to the sidecar protocol must land in both sidecars.
-On Windows (same path filter, `windows` output), CI runs `npm run check`, Vitest, and clippy,
-build and tests for the crates that already pass there; the job's comment lists what is not
+On Windows (same path filter, `windows` output), CI runs `npm run check`, Vitest, the UI build,
+and clippy, build and tests for the crates that already pass there (the app builds with `.exe`
+sidecar placeholders; `steno-audio-common --features speech` needs
+`RUSTFLAGS="-C target-feature=+crt-static"` and `--target`); the job's comment lists what is not
 covered yet and which issue adds it. When your change makes one of them pass, add it to the job.
 On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 
