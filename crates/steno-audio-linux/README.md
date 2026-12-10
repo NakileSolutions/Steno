@@ -63,6 +63,26 @@ Cargo names the binary `target/release/steno-audio-linux` (not `steno-audio`, wh
 On macOS, this crate builds as an empty binary (the Swift sidecar is used instead):
 `cargo test --workspace` works everywhere.
 
+### Layout
+
+The code that does not depend on Linux lives in `crates/steno-audio-common`, a library meant to
+be shared with a future sidecar for another system (`docs/spikes.md`, S6): protocol handling
+(`protocol.rs`), logs, speech models (`models.rs`: download, SHA-256 checks, loading), the live
+pipeline (`pipeline.rs`, `backlog.rs`, `segmenter.rs`, `levels.rs`, `resample.rs`), sentence
+filters and post-processing (`filters.rs`, `post.rs`), WebRTC echo cancellation (`aec.rs`), WAV
+files (`wav.rs`), recording import (`media.rs`, `filejob.rs`), iCalendar expansion (`ical.rs`),
+and the pure heuristics: call start and end and process attribution (`calls.rs`), window titles
+(`titles.rs`), device order and sound cue (`devices.rs`). Its pure modules build and are tested
+on every system; its `speech` feature (models, pipeline) and `aec` feature (WebRTC) are turned on
+by this crate on Linux only. `wav.rs`, `media.rs`, `filejob.rs` and `pipeline.rs` still use Unix
+file permissions (`cfg(unix)`).
+
+This crate keeps what depends on Linux: PulseAudio / PipeWire (`pulse.rs`, `capture.rs`, the
+transport and headphone guesses of `devices.rs`), `/proc` (`procinfo.rs`), the call monitor
+(`calls.rs`), X11 windows (`x11.rs`), the Evolution and `calendars.txt` sources (`calendar.rs`),
+the protocol controller (`controller.rs`, which drives these) and the command-line tools
+(`tools.rs`).
+
 ## Models
 
 Directory: `STENO_MODELS_DIR`, otherwise `$STENO_HOME/models`, otherwise `~/.local/share/Steno/models`.
@@ -77,9 +97,10 @@ loading thread, before the transcription model when both are missing; until it i
 energy-based detection finds the sentences, then the channels switch to Silero. `stop` answers
 `stopped` within 4.5 s even if the session is still draining: its audio keeps being written.
 
-Each download is checked against a SHA-256 pinned in `models.rs` (`Asset::sha256`) before it is
-moved into place: the sherpa-onnx release tags these models come from are not versioned, so an
-asset replaced upstream is refused (`model_missing`) instead of silently installed. Pinned files:
+Each download is checked against a SHA-256 pinned in `crates/steno-audio-common/src/models.rs`
+(`Asset::sha256`) before it is moved into place: the sherpa-onnx release tags these models come
+from are not versioned, so an asset replaced upstream is refused (`model_missing`) instead of
+silently installed. Pinned files:
 
 | Model | File | SHA-256 |
 |---|---|---|

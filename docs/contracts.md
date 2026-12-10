@@ -305,11 +305,11 @@ Transport: the sidecar is started by the core; one JSON line per message on stdo
 **stderr** only. The core ignores unknown fields and unknown types (forward compatibility).
 
 The Rust wire types (messages, payloads, codes, bounds) live in `crates/steno-protocol`, shared by
-the core and the Linux sidecar; round-trip tests in `crates/steno-audio-linux` check every
-command and every message against both sides. The Swift sidecar implements the protocol by hand;
-golden files bind it to the Rust types: `fixtures/protocol/commands.jsonl` is written from
-`SidecarCommand` (`crates/steno-protocol/tests/wire_fixtures.rs` fails when it is stale) and every
-line must parse in the Swift sidecar, and `fixtures/protocol/events.jsonl` is what the Swift encoder
+the core and the Linux sidecar; round-trip tests in `crates/steno-audio-common` (the Linux
+sidecar's protocol handling) check every command and every message against both sides. The Swift
+sidecar implements the protocol by hand; golden files bind it to the Rust types:
+`fixtures/protocol/commands.jsonl` is written from `SidecarCommand`
+(`crates/steno-protocol/tests/wire_fixtures.rs` fails when it is stale) and every line must parse in the Swift sidecar, and `fixtures/protocol/events.jsonl` is what the Swift encoder
 writes (checked by `WireFixtureTests.swift`), every line parsed by `SidecarEvent` into the expected
 event. A change to a command or a message updates these files, so `swift test` (macOS CI) checks
 it. How the core reads the sidecar's lines and log
@@ -2260,7 +2260,7 @@ request waits at most 4 s for them, then answers with the last copy of each (non
 success), so an unreachable address never makes it time out. After a failure an address is tried
 again 1, 5, then 15 minutes later.
 
-Expanding the events is bounded too (`crates/steno-audio-linux/src/ical.rs`), as an invitation or a
+Expanding the events is bounded too (`crates/steno-audio-common/src/ical.rs`), as an invitation or a
 subscribed calendar is not trusted: a recurrence rule with more than 366 values in one list (`BYDAY`,
 `BYMONTHDAY`, `BYMONTH`, `BYSETPOS`) is unreadable (only its first occurrence); a series takes at
 most 100,000 expansion steps and the series of one source 5,000,000 together, past which

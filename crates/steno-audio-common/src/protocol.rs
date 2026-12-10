@@ -15,12 +15,12 @@ use steno_protocol::{
     RetranscribedItem, SILENCE_RANGE, SOUNDS, Turn, WAKE_TEST_SECONDS, round,
 };
 
-pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 // MARK: - Types partagés
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PermissionsSnapshot {
+pub struct PermissionsSnapshot {
     pub microphone: PermissionValue,
     pub system_audio: PermissionValue,
     pub accessibility: PermissionValue,
@@ -28,7 +28,7 @@ pub(crate) struct PermissionsSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct SegmentPayload {
+pub struct SegmentPayload {
     /// Horodatage ISO 8601 local avec fuseau de la fin de l'énoncé.
     pub ts: String,
     /// Secondes depuis `start`.
@@ -45,24 +45,24 @@ pub(crate) struct SegmentPayload {
 /// l'exécutable du processus audio, à son identifiant d'app Flatpak/Snap, puis, en dernier
 /// recours, au nom d'application annoncé à PulseAudio (voir `calls.rs`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WatchedApp {
+pub struct WatchedApp {
     pub id: String,
     pub name: String,
     pub prefixes: Vec<String>,
 }
 
 impl WatchedApp {
-    pub(crate) fn new(id: &str, name: &str, prefixes: &[&str]) -> Self {
+    pub fn new(id: &str, name: &str, prefixes: &[&str]) -> Self {
         WatchedApp { id: id.into(), name: name.into(), prefixes: prefixes.iter().map(|p| p.to_string()).collect() }
     }
 
     /// Liste surveillée avant le premier `watch` : Teams seul (docs/contracts.md §2).
-    pub(crate) fn defaults() -> Vec<WatchedApp> {
+    pub fn defaults() -> Vec<WatchedApp> {
         vec![WatchedApp::new("teams", "Microsoft Teams", &["teams-for-linux", "com.github.IsmaelMartinez.teams_for_linux", "teams"])]
     }
 
     /// Apps connues des modes en ligne de commande (`--apps`).
-    pub(crate) fn catalog() -> Vec<WatchedApp> {
+    pub fn catalog() -> Vec<WatchedApp> {
         let mut v = Self::defaults();
         v.push(WatchedApp::new("slack", "Slack", &["slack", "com.slack.Slack"]));
         v.push(WatchedApp::new("zoom", "Zoom", &["zoom", "us.zoom.Zoom"]));
@@ -91,13 +91,13 @@ impl WatchedApp {
     }
 
     /// Longueur du plus long préfixe correspondant (sans casse), `None` si aucun.
-    pub(crate) fn match_length(&self, candidate: &str) -> Option<usize> {
+    pub fn match_length(&self, candidate: &str) -> Option<usize> {
         steno_protocol::bundle_match_length(&self.prefixes, candidate)
     }
 
     /// App à laquelle appartient `candidate` : celle dont le préfixe correspondant est le plus
     /// long ; à égalité, la première de la liste.
-    pub(crate) fn best_match<'a>(candidate: &str, apps: &'a [WatchedApp]) -> Option<(&'a WatchedApp, usize)> {
+    pub fn best_match<'a>(candidate: &str, apps: &'a [WatchedApp]) -> Option<(&'a WatchedApp, usize)> {
         let mut best: Option<(&WatchedApp, usize)> = None;
         for app in apps {
             if let Some(len) = app.match_length(candidate)
@@ -110,7 +110,7 @@ impl WatchedApp {
     }
 
     /// `--apps teams,slack` : apps du catalogue, et identifiants inconnus.
-    pub(crate) fn from_catalog(argument: &str) -> (Vec<WatchedApp>, Vec<String>) {
+    pub fn from_catalog(argument: &str) -> (Vec<WatchedApp>, Vec<String>) {
         let catalog = Self::catalog();
         let (mut apps, mut unknown) = (vec![], vec![]);
         for id in argument.split(',').map(str::trim).filter(|s| !s.is_empty()) {
@@ -125,9 +125,9 @@ impl WatchedApp {
 }
 
 /// Choix d'un périphérique dans une commande : `None` (= `null`) pour le périphérique par défaut.
-pub(crate) type DeviceSelection = Option<String>;
+pub type DeviceSelection = Option<String>;
 
-pub(crate) fn selection_label(s: &DeviceSelection) -> String {
+pub fn selection_label(s: &DeviceSelection) -> String {
     match s {
         Some(uid) => format!("« {uid} »"),
         None => "périphérique par défaut".into(),
@@ -137,7 +137,7 @@ pub(crate) fn selection_label(s: &DeviceSelection) -> String {
 // MARK: - Sidecar → cœur
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Outgoing {
+pub enum Outgoing {
     Ready {
         version: String,
         asr: String,
@@ -197,7 +197,7 @@ pub(crate) enum Outgoing {
 }
 
 impl Outgoing {
-    pub(crate) fn to_json(&self) -> Value {
+    pub fn to_json(&self) -> Value {
         match self {
             Outgoing::Ready { version, asr } => json!({"type": "ready", "version": version, "asr": asr}),
             Outgoing::Permissions(p) => json!({
@@ -246,7 +246,7 @@ impl Outgoing {
         }
     }
 
-    pub(crate) fn to_line(&self) -> String {
+    pub fn to_line(&self) -> String {
         let mut s = self.to_json().to_string();
         s.push('\n');
         s
@@ -256,7 +256,7 @@ impl Outgoing {
 // MARK: - Cœur → sidecar
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct StartOptions {
+pub struct StartOptions {
     pub vocabulary: Vec<String>,
     pub silence_ms: u32,
     pub keep_audio: bool,
@@ -289,7 +289,7 @@ impl Default for StartOptions {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Command {
+pub enum Command {
     Watch(Vec<WatchedApp>),
     Start(StartOptions),
     SetInput(DeviceSelection),
@@ -313,7 +313,7 @@ pub(crate) enum Command {
 
 /// A `transcribe_file` request: `file` and `audio_dir` are absolute paths.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct FileRequest {
+pub struct FileRequest {
     pub request_id: String,
     pub file: String,
     pub audio_dir: String,
@@ -324,7 +324,7 @@ pub(crate) struct FileRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ParseError {
+pub enum ParseError {
     InvalidJson,
     MissingCmd,
     UnknownCommand(String),
@@ -333,7 +333,7 @@ pub(crate) enum ParseError {
 
 impl ParseError {
     /// Message en français destiné à l'utilisateur (champ `message` de l'erreur).
-    pub(crate) fn message(&self) -> String {
+    pub fn message(&self) -> String {
         match self {
             ParseError::InvalidJson => "Commande illisible : JSON invalide.".into(),
             ParseError::MissingCmd => "Commande illisible : champ \"cmd\" absent.".into(),
@@ -390,7 +390,7 @@ impl<'a> Fields<'a> {
 }
 
 /// Chaînes nettoyées, non vides, sans doublon (ordre conservé).
-pub(crate) fn unique_trimmed(values: &[String]) -> Vec<String> {
+pub fn unique_trimmed(values: &[String]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for v in values {
         let v = v.trim();
@@ -401,7 +401,7 @@ pub(crate) fn unique_trimmed(values: &[String]) -> Vec<String> {
     out
 }
 
-pub(crate) fn parse(line: &str) -> Result<Command, ParseError> {
+pub fn parse(line: &str) -> Result<Command, ParseError> {
     let value: Value = serde_json::from_str(line).map_err(|_malformed| ParseError::InvalidJson)?;
     let obj = value.as_object().ok_or(ParseError::InvalidJson)?;
     let cmd = match obj.get("cmd") {

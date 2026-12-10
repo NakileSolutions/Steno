@@ -218,7 +218,7 @@ tag or the latest `main`.
   - Linux: from the GitHub releases of the sherpa-onnx project
     (`https://github.com/k2-fsa/sherpa-onnx/releases/download/…`), over HTTPS, with the usual
     proxy environment variables (`HTTPS_PROXY`…). The SHA-256 of each of the five downloads is
-    pinned in Sténo (`crates/steno-audio-linux/src/models.rs`): one that does not match is
+    pinned in Sténo (`crates/steno-audio-common/src/models.rs`): one that does not match is
     refused and nothing of it is kept. Once installed, the files are not checked again.
 - **Calendar subscriptions** (Linux): the `.ics` addresses you list in
   `~/.local/share/Steno/calendars.txt` are fetched over HTTPS only (a plain `http://` entry is

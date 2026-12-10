@@ -9,8 +9,8 @@
 //! [`SidecarCommand`] and [`SidecarEvent`] are the client's lenient view: unknown fields are
 //! ignored, missing optional fields take their default, and an unknown event type parses as
 //! [`SidecarEvent::Unknown`]. A sidecar validates the commands it receives on its own and
-//! answers `bad_command` (see `steno-audio-linux`'s `protocol` module, whose round-trip tests
-//! bind both views).
+//! answers `bad_command` (see `steno-audio-common`'s `protocol` module, the Linux sidecar's
+//! protocol handling, whose round-trip tests bind both views).
 
 #![forbid(unsafe_code)]
 

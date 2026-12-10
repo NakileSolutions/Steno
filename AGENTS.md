@@ -36,7 +36,8 @@ see *Language* below.
 | `app/src-tauri` | Rust | Tauri 2 app: menu bar, shortcuts, notifications, commands |
 | `app/ui` | Svelte 5 + TS | UI; fake backend (`mock.ts`) and HTTP backend |
 | `audio/StenoAudio` | Swift | macOS sidecar: Core Audio capture, VAD, ASR, diarization |
-| `crates/steno-audio-linux` | Rust | Linux sidecar, same JSON-lines protocol: PulseAudio / PipeWire, WebRTC AEC, sherpa-onnx |
+| `crates/steno-audio-linux` | Rust | Linux sidecar, same JSON-lines protocol: PulseAudio / PipeWire capture and devices, `/proc`, X11 titles, Evolution calendar |
+| `crates/steno-audio-common` | Rust | system-independent sidecar code used by the Linux sidecar: protocol handling, sherpa-onnx models, segmenter, filters, WebRTC AEC, WAV, file import, call and title heuristics |
 | `crates/steno-llm` | Rust | local AI helper `steno-llm` (llama.cpp): writes summaries offline, nothing else |
 | `packaging/linux` | | desktop entries for `make install` and the `.deb` |
 | `fixtures/` | | 45-minute synthetic daily meeting, fake agent CLIs (`fake-bin/`), sidecar protocol golden files (`protocol/`), API response samples (`api/`) |

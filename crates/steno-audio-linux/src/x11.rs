@@ -10,7 +10,7 @@ use x11rb::errors::{ConnectionError, ReplyError};
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, Window};
 use x11rb::rust_connection::RustConnection;
 
-use crate::titles::WindowCandidate;
+use steno_audio_common::titles::WindowCandidate;
 
 /// The X11 connection is broken (X server or XWayland restarted): it will never answer again
 /// and must be replaced. An X11 error reply (a window destroyed meanwhile) is not one.

@@ -26,9 +26,10 @@ use steno_protocol::{Channel, ErrorCode};
 /// Time left to the ASR thread after `stop` to transcribe its backlog. The core waits 5 s for
 /// `stopped` before it replaces the sidecar; an utterance being transcribed when the deadline
 /// passes still finishes (a decode cannot be interrupted).
-pub(crate) const STOP_DRAIN_BUDGET: Duration = Duration::from_secs(4);
+pub const STOP_DRAIN_BUDGET: Duration = Duration::from_secs(4);
 
-pub(crate) struct Limits {
+#[derive(Debug)]
+pub struct Limits {
     /// Wait between the end of an utterance and its transcription above which the user is told.
     pub warn_lag: Duration,
     /// Most speech kept waiting for transcription (≈ 7.7 MB of samples per channel for 120 s).
@@ -44,11 +45,11 @@ impl Default for Limits {
 }
 
 /// When the ASR thread must give up its backlog: set once, by `stop`.
-#[derive(Default)]
-pub(crate) struct StopDeadline(OnceLock<Instant>);
+#[derive(Debug, Default)]
+pub struct StopDeadline(OnceLock<Instant>);
 
 impl StopDeadline {
-    pub(crate) fn set(&self, at: Instant) {
+    pub fn set(&self, at: Instant) {
         let _ = self.0.set(at);
     }
 
@@ -61,7 +62,7 @@ impl StopDeadline {
 /// keeping the backlog within `limits` and reporting through `on_error`. `transcribe` returns
 /// how long it waited for the model to load: that time (the first download of the model can
 /// take minutes) is not counted as lag, and the speech queued meanwhile is not dropped.
-pub(crate) fn run(
+pub fn run(
     (channel, start): (Channel, Instant),
     rx: &Receiver<Utterance>,
     stop: &StopDeadline,

@@ -15,7 +15,8 @@ fn pcm16(sample: f32) -> i16 {
     pcm
 }
 
-pub(crate) struct WavWriter {
+#[derive(Debug)]
+pub struct WavWriter {
     pub path: PathBuf,
     sample_rate: u32,
     file: File,
@@ -27,12 +28,12 @@ pub(crate) struct WavWriter {
 
 /// The header is rewritten with the current sizes every this many seconds of audio, so a sidecar
 /// killed before `close` (SIGKILL, crash) leaves a readable file missing at most that much audio.
-pub(crate) const HEADER_REFRESH_SECONDS: u32 = 5;
+pub const HEADER_REFRESH_SECONDS: u32 = 5;
 
 impl WavWriter {
     /// A new, empty recording at `path`, replacing any earlier file there (the diagnostic
     /// tools: each run writes its own take). Capture sessions use [`WavWriter::create`].
-    pub(crate) fn create_new(path: &Path, sample_rate: u32) -> Result<Self> {
+    pub fn create_new(path: &Path, sample_rate: u32) -> Result<Self> {
         match std::fs::remove_file(path) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -43,7 +44,7 @@ impl WavWriter {
 
     /// Opens the recording at `path` to resume it (a meeting restarted after an interruption):
     /// a valid file is kept and written at its end, an invalid one is set aside.
-    pub(crate) fn create(path: &Path, sample_rate: u32) -> Result<Self> {
+    pub fn create(path: &Path, sample_rate: u32) -> Result<Self> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).with_context(|| format!("création de {}", dir.display()))?;
         }
@@ -72,12 +73,12 @@ impl WavWriter {
     /// A writer on a file already open, holding `data_bytes` bytes of audio (tests: a file that
     /// cannot be written, a file at the WAV size limit).
     #[cfg(test)]
-    pub(crate) fn on_file(path: &Path, file: File, data_bytes: u32) -> Self {
+    pub fn on_file(path: &Path, file: File, data_bytes: u32) -> Self {
         WavWriter { path: path.to_path_buf(), sample_rate: 16_000, file, data_bytes, header_bytes: data_bytes, closed: false }
     }
 
     /// Both pipelines start a new clock at zero, at the same existing file offset.
-    pub(crate) fn align_pair(a: &mut Self, b: &mut Self) -> Result<()> {
+    pub fn align_pair(a: &mut Self, b: &mut Self) -> Result<()> {
         let end = a.data_bytes.max(b.data_bytes);
         for writer in [a, b] {
             writer.append_silence(((end - writer.data_bytes) / 2) as usize)?;
@@ -87,7 +88,7 @@ impl WavWriter {
     }
 
     /// Ajoute des échantillons Float32 dans [-1, 1].
-    pub(crate) fn append(&mut self, samples: &[f32]) -> Result<()> {
+    pub fn append(&mut self, samples: &[f32]) -> Result<()> {
         if self.closed || samples.is_empty() {
             return Ok(());
         }
@@ -102,7 +103,7 @@ impl WavWriter {
     /// advances by the whole gap, and `retranscribe` / diarization cut the WAV at `t0`/`t1`, so the
     /// file must advance by as much (about 115 MB per hour of gap; the 4 GiB WAV limit still
     /// applies).
-    pub(crate) fn append_silence(&mut self, count: usize) -> Result<()> {
+    pub fn append_silence(&mut self, count: usize) -> Result<()> {
         if self.closed || count == 0 {
             return Ok(());
         }
@@ -117,12 +118,12 @@ impl WavWriter {
     }
 
     #[cfg(test)]
-    pub(crate) fn duration_seconds(&self) -> f64 {
+    pub fn duration_seconds(&self) -> f64 {
         (self.data_bytes / 2) as f64 / self.sample_rate as f64
     }
 
     /// Réécrit l'en-tête avec les tailles finales et ferme le fichier.
-    pub(crate) fn close(&mut self) -> Result<()> {
+    pub fn close(&mut self) -> Result<()> {
         if self.closed {
             return Ok(());
         }
@@ -184,7 +185,7 @@ impl Drop for WavWriter {
     }
 }
 
-pub(crate) fn header(sample_rate: u32, data_bytes: u32) -> Vec<u8> {
+pub fn header(sample_rate: u32, data_bytes: u32) -> Vec<u8> {
     let mut d = Vec::with_capacity(44);
     let (channels, bits) = (1u16, 16u16);
     d.extend_from_slice(b"RIFF");
@@ -209,7 +210,7 @@ const TARGET_RATE: u32 = 16_000;
 
 /// Most samples `load_mono_16k` decodes at once (diarization, `--spike-transcribe`), both at the
 /// file's rate and at 16 kHz: 2 GiB per Float32 buffer, about 9 hours at 16 kHz.
-pub(crate) const MAX_FULL_READ_SAMPLES: u64 = 1 << 29;
+pub const MAX_FULL_READ_SAMPLES: u64 = 1 << 29;
 
 /// Chunks visited before both `fmt ` and `data` are found; real files have a handful.
 const MAX_CHUNKS: usize = 1_024;
@@ -221,7 +222,7 @@ const MAX_FMT_BYTES: usize = 40;
 const DECODE_BLOCK_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WavError {
+pub enum WavError {
     NotWav,
     MissingFmt,
     MissingData,
@@ -401,13 +402,14 @@ fn parse_layout<R: Read + Seek>(r: &mut R, file_len: u64) -> Result<Layout> {
 /// Reads excerpts of a PCM WAV (8/16/24/32-bit integer or 32-bit float, any rate, any channel
 /// count) as 16 kHz mono Float32, seeking to each excerpt instead of loading the whole file
 /// (`WavClipReader` in `Retranscriber.swift`).
-pub(crate) struct WavClipReader {
+#[derive(Debug)]
+pub struct WavClipReader {
     file: File,
     layout: Layout,
 }
 
 impl WavClipReader {
-    pub(crate) fn open(path: &Path) -> Result<Self> {
+    pub fn open(path: &Path) -> Result<Self> {
         let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
         let len = file.metadata().with_context(|| format!("reading {}", path.display()))?.len();
         let layout = parse_layout(&mut file, len).with_context(|| format!("reading {}", path.display()))?;
@@ -472,7 +474,7 @@ impl crate::post::ClipSource for WavClipReader {
 }
 
 /// Reads a whole PCM WAV as 16 kHz mono Float32 (at most `MAX_FULL_READ_SAMPLES`).
-pub(crate) fn load_mono_16k(path: &Path) -> Result<Vec<f32>> {
+pub fn load_mono_16k(path: &Path) -> Result<Vec<f32>> {
     let mut reader = WavClipReader::open(path)?;
     let samples = reader.layout.frames.max(crate::post::ClipSource::length(&reader) as u64);
     if samples > MAX_FULL_READ_SAMPLES {

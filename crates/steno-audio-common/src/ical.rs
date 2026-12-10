@@ -18,20 +18,20 @@ use jiff::tz::{TimeZone, TimeZoneDatabase};
 use jiff::{SignedDuration, Span, ZonedDateTime};
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Prop {
+pub struct Prop {
     pub name: String,
     pub params: Vec<(String, String)>,
     pub value: String,
 }
 
 impl Prop {
-    pub(crate) fn param(&self, k: &str) -> Option<&str> {
+    pub fn param(&self, k: &str) -> Option<&str> {
         self.params.iter().find(|(n, _)| n.eq_ignore_ascii_case(k)).map(|(_, v)| v.as_str())
     }
 }
 
 /// Lignes dépliées (une ligne commençant par un espace ou une tabulation continue la précédente).
-pub(crate) fn unfold(text: &str) -> Vec<String> {
+pub fn unfold(text: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for raw in text.split('\n') {
         let line = raw.strip_suffix('\r').unwrap_or(raw);
@@ -45,7 +45,7 @@ pub(crate) fn unfold(text: &str) -> Vec<String> {
     out
 }
 
-pub(crate) fn parse_prop(line: &str) -> Option<Prop> {
+pub fn parse_prop(line: &str) -> Option<Prop> {
     // Le ':' qui sépare la valeur est le premier hors guillemets.
     let mut in_quotes = false;
     let mut split = None;
@@ -78,7 +78,7 @@ pub(crate) fn parse_prop(line: &str) -> Option<Prop> {
 }
 
 /// Texte iCalendar : `\n`, `\,`, `\;`, `\\`.
-pub(crate) fn unescape(s: &str) -> String {
+pub fn unescape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut it = s.chars();
     while let Some(c) = it.next() {
@@ -99,7 +99,7 @@ pub(crate) fn unescape(s: &str) -> String {
 ///
 /// Unbalanced nesting (a `BEGIN:VALARM` without its `END:VALARM`, or a stray `END:`) only
 /// affects the event that contains it: the depth is reset at each `BEGIN:VEVENT`.
-pub(crate) fn vevents(text: &str) -> Vec<Vec<Prop>> {
+pub fn vevents(text: &str) -> Vec<Vec<Prop>> {
     let mut out = vec![];
     let mut cur: Option<Vec<Prop>> = None;
     let mut depth_skip: usize = 0;
@@ -205,21 +205,21 @@ fn resolve_tz(tzid: &str) -> Option<TimeZone> {
 
 /// Instant d'une date iCalendar, fuseau compris. Le second élément vaut `true` pour une date seule (journée entière).
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Zone {
+pub enum Zone {
     Utc,
     Floating,
     Tz(TimeZone),
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct IcalTime {
+pub struct IcalTime {
     pub naive: DateTime,
     pub zone: Zone,
     pub date_only: bool,
 }
 
 impl IcalTime {
-    pub(crate) fn to_local(&self) -> Option<ZonedDateTime> {
+    pub fn to_local(&self) -> Option<ZonedDateTime> {
         localize(self.naive, &self.zone)
     }
 }
@@ -250,7 +250,7 @@ fn parse_date(s: &str) -> Option<Date> {
     Date::new(number(s.get(0..4))?, number(s.get(4..6))?, number(s.get(6..8))?).ok()
 }
 
-pub(crate) fn parse_time(value: &str, tzid: Option<&str>) -> Option<IcalTime> {
+pub fn parse_time(value: &str, tzid: Option<&str>) -> Option<IcalTime> {
     let v = value.trim();
     if v.len() == 8 {
         let d = parse_date(v)?;
@@ -279,7 +279,7 @@ fn prop_time(p: &Prop) -> Option<IcalTime> {
 const MAX_DURATION_S: i64 = i64::MAX / 1_000;
 
 /// `PT1H30M`, `P1D`, `-PT15M`…
-pub(crate) fn parse_duration(s: &str) -> Option<SignedDuration> {
+pub fn parse_duration(s: &str) -> Option<SignedDuration> {
     let s = s.trim();
     let (neg, s) = match s.strip_prefix('-') {
         Some(r) => (true, r),
@@ -314,7 +314,7 @@ pub(crate) fn parse_duration(s: &str) -> Option<SignedDuration> {
 // MARK: - Récurrence
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub(crate) struct RRule {
+pub struct RRule {
     pub freq: String,
     pub interval: i64,
     pub count: Option<usize>,
@@ -348,7 +348,7 @@ fn weekday(s: &str) -> Option<Weekday> {
 
 /// Most values read from one list of a rule (`BYDAY`, `BYMONTHDAY`, `BYMONTH`, `BYSETPOS`),
 /// repeats included: a longer one makes the rule unreadable.
-const MAX_LIST_VALUES: usize = 366;
+pub const MAX_LIST_VALUES: usize = 366;
 
 /// The values of a comma-separated rule list, each kept once, in their order. `read` returns
 /// `None` to make the whole rule unreadable, `Some(None)` to leave a value out.
@@ -367,7 +367,7 @@ fn rule_list<T: PartialEq>(value: &str, read: impl Fn(&str) -> Option<Option<T>>
     Some(out)
 }
 
-pub(crate) fn parse_rrule(s: &str) -> Option<RRule> {
+pub fn parse_rrule(s: &str) -> Option<RRule> {
     let mut r = RRule { interval: 1, ..Default::default() };
     // Some generators end the rule with a `;`: an empty part is not an error.
     for part in s.split(';').map(str::trim).filter(|p| !p.is_empty()) {
@@ -499,7 +499,8 @@ const SERIES_BUDGET: usize = 100_000;
 const SOURCE_BUDGET: usize = 5_000_000;
 
 /// The steps left to expand recurrences.
-pub(crate) struct Budget {
+#[derive(Debug)]
+pub struct Budget {
     left: usize,
     /// A step was refused: the expansion is incomplete.
     spent: bool,
@@ -525,7 +526,7 @@ impl Budget {
 
 /// Every occurrence from `start` ([`occurrences_between`] without a window start).
 #[cfg(test)]
-pub(crate) fn occurrences(start: DateTime, rule: &RRule, horizon: DateTime, max: usize) -> Vec<DateTime> {
+pub fn occurrences(start: DateTime, rule: &RRule, horizon: DateTime, max: usize) -> Vec<DateTime> {
     occurrences_between(start, rule, start, horizon, max, &mut Budget::new(SERIES_BUDGET))
 }
 
@@ -538,7 +539,7 @@ pub(crate) fn occurrences(start: DateTime, rule: &RRule, horizon: DateTime, max:
 /// Earlier ones are not stored and do not count against `max`, but still count for `COUNT`:
 /// a series that started long ago is listed however many occurrences it had before `from`.
 /// Without `COUNT`, daily and weekly rules jump straight to the period before `from`.
-pub(crate) fn occurrences_between(
+pub fn occurrences_between(
     start: DateTime,
     rule: &RRule,
     from: DateTime,
@@ -697,7 +698,7 @@ pub(crate) fn occurrences_between(
 // MARK: - Événements
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Attendee {
+pub struct Attendee {
     pub name: Option<String>,
     pub email: Option<String>,
     pub status: String,
@@ -705,7 +706,7 @@ pub(crate) struct Attendee {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Occurrence {
+pub struct Occurrence {
     pub uid: String,
     pub summary: String,
     pub start: ZonedDateTime,
@@ -818,7 +819,7 @@ fn warn_budget(uid: &str) {
 }
 
 /// Most occurrences kept from one source: ten times what is sent to the core.
-const MAX_OCCURRENCES: usize = 2_000;
+pub const MAX_OCCURRENCES: usize = 2_000;
 
 /// Keeps the [`MAX_OCCURRENCES`] earliest, all-day events (never sent) after the others.
 fn keep_earliest(occurrences: &mut Vec<Occurrence>) {
@@ -830,7 +831,7 @@ fn keep_earliest(occurrences: &mut Vec<Occurrence>) {
 ///
 /// `components` are the events of one source: they share its recurrence budget and its
 /// [`MAX_OCCURRENCES`].
-pub(crate) fn expand(components: &[Vec<Prop>], from: &ZonedDateTime, to: &ZonedDateTime) -> Vec<Occurrence> {
+pub fn expand(components: &[Vec<Prop>], from: &ZonedDateTime, to: &ZonedDateTime) -> Vec<Occurrence> {
     // Occurrences modifiées : (UID, début d'origine) → composant de remplacement.
     let mut overrides: std::collections::HashMap<String, std::collections::HashMap<DateTime, &Vec<Prop>>> = Default::default();
     for ev in components {

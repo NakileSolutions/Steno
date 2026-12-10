@@ -11,13 +11,13 @@ use steno_protocol::{RetranscribeItem, RetranscribedItem, Turn, round};
 // MARK: - Retranscription
 
 /// Marge autour des bornes de la phrase (la VAD coupe parfois un peu tôt).
-pub(crate) const MARGIN: f64 = 0.15;
+pub const MARGIN: f64 = 0.15;
 /// En dessous, la phrase est trop courte : on garde le direct.
-pub(crate) const MINIMUM_DURATION: f64 = 0.4;
+pub const MINIMUM_DURATION: f64 = 0.4;
 
 /// A recording read by excerpt, positions counted in 16 kHz mono samples (`AudioClipSource` in
 /// `Retranscriber.swift`).
-pub(crate) trait ClipSource {
+pub trait ClipSource {
     /// Length in 16 kHz samples.
     fn length(&self) -> usize;
     /// The 16 kHz mono samples of `range`.
@@ -26,7 +26,7 @@ pub(crate) trait ClipSource {
 
 /// Bounds (in 16 kHz samples) of a sentence's excerpt, margin included, in a recording of
 /// `length` samples, or `None` if outside the file or too short.
-pub(crate) fn bounds(t0: f64, t1: f64, length: usize) -> Option<Range<usize>> {
+pub fn bounds(t0: f64, t1: f64, length: usize) -> Option<Range<usize>> {
     let rate = 16_000.0;
     if !(t0.is_finite() && t1.is_finite()) || t1 - t0 < MINIMUM_DURATION {
         return None;
@@ -41,7 +41,7 @@ pub(crate) fn bounds(t0: f64, t1: f64, length: usize) -> Option<Range<usize>> {
 
 /// Le nouveau texte remplace-t-il le direct ? Non s'il est vide, sans lettre, part en boucle
 /// ou contient bien plus de texte que l'audio n'en permet.
-pub(crate) fn usable(text: &str, duration: f64) -> bool {
+pub fn usable(text: &str, duration: f64) -> bool {
     if !text.chars().any(char::is_alphabetic) {
         return false;
     }
@@ -80,7 +80,7 @@ fn has_loop(text: &str) -> bool {
 /// Transcrit chaque phrase demandée depuis les fichiers conservés ; les phrases absentes du
 /// résultat gardent le texte du direct. Each recording is opened once and only the current
 /// sentence's samples are in memory.
-pub(crate) fn run<S: ClipSource>(
+pub fn run<S: ClipSource>(
     items: &[RetranscribeItem],
     audio_dir: &Path,
     mut transcribe: impl FnMut(&[f32]) -> anyhow::Result<String>,
@@ -144,7 +144,7 @@ pub(crate) fn run<S: ClipSource>(
 // MARK: - Diarisation
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct RawSpeakerTurn {
+pub struct RawSpeakerTurn {
     pub speaker: i32,
     pub start: f64,
     pub end: f64,
@@ -152,7 +152,7 @@ pub(crate) struct RawSpeakerTurn {
 
 /// Renomme les locuteurs S1, S2… par ordre de première prise de parole et fusionne les tours
 /// consécutifs d'un même locuteur séparés de moins de `merge_gap` secondes.
-pub(crate) fn turns(raw: &[RawSpeakerTurn], merge_gap: f64) -> Vec<Turn> {
+pub fn turns(raw: &[RawSpeakerTurn], merge_gap: f64) -> Vec<Turn> {
     // Non-finite bounds (NaN, infinity) are dropped before any comparison or rounding.
     let mut sorted: Vec<&RawSpeakerTurn> = raw.iter().filter(|t| t.start.is_finite() && t.end.is_finite() && t.end > t.start).collect();
     sorted.sort_by(|a, b| a.start.total_cmp(&b.start));

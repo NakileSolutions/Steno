@@ -680,6 +680,9 @@ crates/steno-audio-linux/
                      sidecar Rust pour Linux, même protocole : capture PulseAudio / PipeWire
                      (flux de l'app de l'appel, micro), annulation d'écho WebRTC, VAD Silero,
                      ASR Parakeet v3 et Canary (sherpa-onnx), diarisation, calendrier EDS
+crates/steno-audio-common/
+                     Rust : la partie de ce sidecar indépendante du système (protocole,
+                     modèles, chaîne de traitement, filtres, annulation d'écho, WAV, import)
 crates/steno-core/  Rust : SQLite (WAL + FTS5), file de tâches, mot d'appel, anti-écho,
                      adaptateurs d'agent, politique lecture seule, compte rendu, contexte
 crates/steno-protocol/

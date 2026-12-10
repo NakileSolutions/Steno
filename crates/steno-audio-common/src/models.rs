@@ -24,18 +24,18 @@ use sherpa_onnx::{
 
 const RELEASES: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
 
-pub(crate) const PARAKEET: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
-pub(crate) const CANARY: &str = "sherpa-onnx-nemo-canary-180m-flash-en-es-de-fr-int8";
-pub(crate) const SEGMENTATION: &str = "sherpa-onnx-pyannote-segmentation-3-0";
-pub(crate) const EMBEDDING: &str = "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx";
-pub(crate) const SILERO: &str = "silero_vad.onnx";
+pub const PARAKEET: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
+pub const CANARY: &str = "sherpa-onnx-nemo-canary-180m-flash-en-es-de-fr-int8";
+pub const SEGMENTATION: &str = "sherpa-onnx-pyannote-segmentation-3-0";
+pub const EMBEDDING: &str = "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx";
+pub const SILERO: &str = "silero_vad.onnx";
 
 /// Langues de la retranscription (Canary 180M Flash).
-pub(crate) const FINAL_LANGUAGES: [&str; 4] = ["fr", "en", "es", "de"];
+pub const FINAL_LANGUAGES: [&str; 4] = ["fr", "en", "es", "de"];
 
-pub(crate) const ASR_NAME: &str = "parakeet-tdt-v3";
+pub const ASR_NAME: &str = "parakeet-tdt-v3";
 
-pub(crate) fn models_dir() -> PathBuf {
+pub fn models_dir() -> PathBuf {
     if let Ok(d) = std::env::var("STENO_MODELS_DIR")
         && !d.is_empty()
     {
@@ -56,7 +56,7 @@ fn threads() -> i32 {
 // MARK: - Téléchargement
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum Asset {
+pub enum Asset {
     Parakeet,
     Silero,
     Canary,
@@ -67,7 +67,7 @@ pub(crate) enum Asset {
 impl Asset {
     /// In the order `--prefetch-models` downloads them: the tiny voice detection model first, so a
     /// failure on a large one does not leave it missing.
-    pub(crate) const ALL: [Asset; 5] = [Asset::Silero, Asset::Parakeet, Asset::Canary, Asset::Segmentation, Asset::Embedding];
+    pub const ALL: [Asset; 5] = [Asset::Silero, Asset::Parakeet, Asset::Canary, Asset::Segmentation, Asset::Embedding];
 
     fn url(self) -> String {
         match self {
@@ -112,7 +112,7 @@ impl Asset {
         }
     }
 
-    pub(crate) fn present(self, dir: &Path) -> bool {
+    pub fn present(self, dir: &Path) -> bool {
         let t = self.target(dir);
         match self {
             Asset::Parakeet => t.join("encoder.int8.onnx").is_file() && t.join("tokens.txt").is_file(),
@@ -126,7 +126,7 @@ impl Asset {
 static DOWNLOAD_LOCK: Mutex<()> = Mutex::new(());
 
 /// Télécharge le modèle s'il manque (un seul téléchargement à la fois).
-pub(crate) fn ensure(asset: Asset) -> Result<()> {
+pub fn ensure(asset: Asset) -> Result<()> {
     let dir = models_dir();
     if asset.present(&dir) {
         return Ok(());
@@ -296,7 +296,7 @@ fn remove_stale_partials(dir: &Path) {
 }
 
 /// `--prefetch-models` : tous les modèles (transcription, VAD, retranscription, diarisation).
-pub(crate) fn prefetch() -> Result<()> {
+pub fn prefetch() -> Result<()> {
     let dir = models_dir();
     println!("Modèles audio dans {}", dir.display());
     for a in Asset::ALL {
@@ -323,13 +323,14 @@ fn s(p: PathBuf) -> Option<String> {
 // MARK: - Transcription
 
 /// Parakeet TDT v3 (transcription en direct, langue détectée par le modèle).
-pub(crate) struct Recognizer {
+#[expect(missing_debug_implementations, reason = "wraps a sherpa-onnx handle, which has no Debug")]
+pub struct Recognizer {
     inner: OfflineRecognizer,
     lock: Mutex<()>,
 }
 
 impl Recognizer {
-    pub(crate) fn load() -> Result<Self> {
+    pub fn load() -> Result<Self> {
         ensure(Asset::Parakeet)?;
         let d = models_dir().join(PARAKEET);
         let mut config = OfflineRecognizerConfig::default();
@@ -348,7 +349,7 @@ impl Recognizer {
     }
 
     /// Parakeet tolère mal les énoncés très courts : on complète par du silence jusqu'à 1 s.
-    pub(crate) fn transcribe(&self, samples: &[f32]) -> Result<String> {
+    pub fn transcribe(&self, samples: &[f32]) -> Result<String> {
         let mut audio = samples.to_vec();
         if audio.len() < 16_000 {
             audio.resize(16_000, 0.0);
@@ -363,13 +364,14 @@ impl Recognizer {
 }
 
 /// Canary 180M Flash : retranscription à langue imposée (jamais gardé en mémoire).
-pub(crate) struct FinalRecognizer {
+#[expect(missing_debug_implementations, reason = "wraps a sherpa-onnx handle, which has no Debug")]
+pub struct FinalRecognizer {
     inner: OfflineRecognizer,
     pub name: String,
 }
 
 impl FinalRecognizer {
-    pub(crate) fn load(language: &str) -> Result<Self> {
+    pub fn load(language: &str) -> Result<Self> {
         if !FINAL_LANGUAGES.contains(&language) {
             bail!("langue non prise en charge par Canary 180M Flash : {language} (fr, en, es, de)");
         }
@@ -391,7 +393,7 @@ impl FinalRecognizer {
         Ok(FinalRecognizer { inner, name: format!("canary-180m-flash-{language}") })
     }
 
-    pub(crate) fn transcribe(&self, samples: &[f32]) -> Result<String> {
+    pub fn transcribe(&self, samples: &[f32]) -> Result<String> {
         let stream = self.inner.create_stream();
         stream.accept_waveform(16_000, samples);
         self.inner.decode(&stream);
@@ -404,11 +406,12 @@ impl FinalRecognizer {
 /// Silero (par canal, à état). `detected()` après chaque trame de 512 échantillons donne
 /// l'état parole / silence, avec une hystérésis courte : le découpage en énoncés reste celui
 /// du segmenteur (`silence_ms`), comme sur macOS.
-pub(crate) struct SileroVad {
+#[expect(missing_debug_implementations, reason = "wraps a sherpa-onnx handle, which has no Debug")]
+pub struct SileroVad {
     vad: VoiceActivityDetector,
 }
 
-pub(crate) const VAD_FRAME: usize = 512;
+pub const VAD_FRAME: usize = 512;
 
 impl SileroVad {
     /// Loads the model in `dir`. Never downloads it ([`fetch_vad_model`] does).
@@ -431,7 +434,7 @@ impl SileroVad {
         Ok(SileroVad { vad })
     }
 
-    pub(crate) fn probability(&mut self, frame: &[f32]) -> f32 {
+    pub fn probability(&mut self, frame: &[f32]) -> f32 {
         self.vad.accept_waveform(frame);
         // Les segments que la VAD accumule ne servent pas : on les jette.
         while !self.vad.is_empty() {
@@ -443,7 +446,7 @@ impl SileroVad {
 
 // MARK: - Diarisation
 
-pub(crate) fn diarize(samples: &[f32]) -> Result<Vec<crate::post::RawSpeakerTurn>> {
+pub fn diarize(samples: &[f32]) -> Result<Vec<crate::post::RawSpeakerTurn>> {
     ensure(Asset::Segmentation)?;
     ensure(Asset::Embedding)?;
     let dir = models_dir();
@@ -467,7 +470,8 @@ pub(crate) fn diarize(samples: &[f32]) -> Result<Vec<crate::post::RawSpeakerTurn
 
 /// Charge le modèle de transcription une seule fois, à la demande, et le partage entre les canaux.
 #[derive(Clone)]
-pub(crate) struct SpeechModels {
+#[expect(missing_debug_implementations, reason = "holds a sherpa-onnx recognizer, which has no Debug")]
+pub struct SpeechModels {
     inner: Arc<Mutex<ModelsState>>,
     /// Loads the recognizer ([`Recognizer::load`]; another function in tests).
     loader: fn() -> Result<Recognizer>,
@@ -483,7 +487,7 @@ impl Default for SpeechModels {
 
 /// Downloads the voice detection model if it is missing. On the model loading thread, never on a
 /// capture thread: it waits for any download in progress.
-pub(crate) fn fetch_vad_model() {
+pub fn fetch_vad_model() {
     if let Err(e) = ensure(Asset::Silero) {
         crate::log::warn(&format!("voice detection model not downloaded ({e:#}): energy-based detection meanwhile"));
     }
@@ -515,7 +519,7 @@ impl SpeechModels {
 
     /// The recognizer (starts loading it if needed, then waits for it). `Err` if unavailable;
     /// the second element is `true` the first time the failure is reported.
-    pub(crate) fn recognizer(&self) -> Result<Arc<Recognizer>, (String, bool)> {
+    pub fn recognizer(&self) -> Result<Arc<Recognizer>, (String, bool)> {
         loop {
             {
                 let mut st = self.state();
@@ -590,7 +594,7 @@ impl SpeechModels {
 
     /// Starts loading in the background. Called when listening starts: callers wait for the
     /// model again, even if the previous session's `stop` interrupted their wait.
-    pub(crate) fn preload(&self) {
+    pub fn preload(&self) {
         let mut st = self.state();
         st.waits_interrupted = false;
         if st.recognizer.is_none() && st.failed.is_none() && !st.loading {
@@ -602,7 +606,7 @@ impl SpeechModels {
     /// they hold are not transcribed), so the end of the session does not wait for the download.
     /// The download goes on in the background for the next session. A model loading from disk
     /// (a few seconds) is still waited for.
-    pub(crate) fn interrupt_waits(&self) {
+    pub fn interrupt_waits(&self) {
         let mut st = self.state();
         if st.loading && st.downloading && !st.waits_interrupted {
             st.waits_interrupted = true;
@@ -613,13 +617,13 @@ impl SpeechModels {
     /// The recognizer for a wake-word test outside a session: like `start`, a new test tries
     /// again a model that failed to load earlier (no network at the first download), instead
     /// of failing at once with the cached error until a meeting is started.
-    pub(crate) fn recognizer_for_wake_test(&self) -> Result<Arc<Recognizer>, (String, bool)> {
+    pub fn recognizer_for_wake_test(&self) -> Result<Arc<Recognizer>, (String, bool)> {
         self.retry_if_failed();
         self.recognizer()
     }
 
     /// Après un échec (ex. pas de réseau au premier téléchargement), permet de réessayer.
-    pub(crate) fn retry_if_failed(&self) {
+    pub fn retry_if_failed(&self) {
         let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if st.failed.is_some() {
             st.failed = None;
@@ -628,7 +632,7 @@ impl SpeechModels {
     }
 
     /// Libère le modèle (fin d'écoute) : la mémoire revient au niveau de repos.
-    pub(crate) fn unload(&self) {
+    pub fn unload(&self) {
         let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if !st.loading {
             st.recognizer = None;
@@ -639,7 +643,8 @@ impl SpeechModels {
 /// A channel's voice detection: Silero when its model is there, energy otherwise
 /// (`STENO_VAD=energy` to force it). It lives on the thread that also writes the meeting's WAV, so
 /// nothing here downloads or waits for a download.
-pub(crate) enum ChannelVad {
+#[expect(missing_debug_implementations, reason = "may hold a sherpa-onnx voice detector, which has no Debug")]
+pub enum ChannelVad {
     Silero(SileroVad),
     Energy {
         vad: crate::segmenter::EnergyVad,
@@ -649,7 +654,7 @@ pub(crate) enum ChannelVad {
 }
 
 impl ChannelVad {
-    pub(crate) fn make() -> ChannelVad {
+    pub fn make() -> ChannelVad {
         if std::env::var("STENO_VAD").as_deref() == Ok("energy") {
             return ChannelVad::Energy { vad: Default::default(), waiting_in: None };
         }
@@ -671,7 +676,7 @@ impl ChannelVad {
     }
 
     /// Switches to Silero once its model has been downloaded. `true` when it just did.
-    pub(crate) fn take_up_silero(&mut self) -> bool {
+    pub fn take_up_silero(&mut self) -> bool {
         let ChannelVad::Energy { waiting_in: Some(dir), .. } = self else { return false };
         if !Asset::Silero.present(dir) {
             return false;
@@ -681,14 +686,14 @@ impl ChannelVad {
         matches!(self, ChannelVad::Silero(_))
     }
 
-    pub(crate) fn name(&self) -> &'static str {
+    pub fn name(&self) -> &'static str {
         match self {
             ChannelVad::Silero(_) => "silero",
             ChannelVad::Energy { .. } => "energy",
         }
     }
 
-    pub(crate) fn probability(&mut self, frame: &[f32]) -> f32 {
+    pub fn probability(&mut self, frame: &[f32]) -> f32 {
         match self {
             ChannelVad::Silero(v) => v.probability(frame),
             ChannelVad::Energy { vad, .. } => vad.probability(frame),

@@ -1164,7 +1164,7 @@ pub(crate) mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         for (file, placeholder) in [
             ("audio/StenoAudio/Sources/StenoAudioKit/Controller.swift", "\\(error)"),
-            ("crates/steno-audio-linux/src/pipeline.rs", "{msg}"),
+            ("crates/steno-audio-common/src/pipeline.rs", "{msg}"),
         ] {
             let src = std::fs::read_to_string(root.join(file)).unwrap();
             assert!(src.contains(&fr.replace("{}", placeholder)), "{file} does not send: {fr}");

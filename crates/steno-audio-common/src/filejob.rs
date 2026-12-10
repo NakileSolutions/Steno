@@ -9,15 +9,15 @@ use crate::post::ClipSource;
 use crate::segmenter::{SegmenterConfig, UtteranceSegmenter};
 
 /// Samples read at a time (30 s at 16 kHz).
-pub(crate) const EXCERPT_SAMPLES: usize = 30 * 16_000;
+pub const EXCERPT_SAMPLES: usize = 30 * 16_000;
 /// Voice detection frame (Silero's).
-pub(crate) const FRAME: usize = 512;
+pub const FRAME: usize = 512;
 
 /// Cuts the decoded audio into sentences and transcribes them. `probability` is the voice
 /// detection, `recognize` the transcription, `progress(seconds)` follows the reading and
 /// `emit(t0, t1, text)` gets each kept sentence. Returns the number of sentences sent.
 #[expect(clippy::too_many_arguments, reason = "the steps are passed in so tests can replace the models")]
-pub(crate) fn transcribe<S: ClipSource>(
+pub fn transcribe<S: ClipSource>(
     source: &mut S,
     probability: &mut dyn FnMut(&[f32]) -> f32,
     language: &str,
@@ -84,16 +84,17 @@ pub(crate) fn transcribe<S: ClipSource>(
 }
 
 /// Sends at most one progress event per second and stage (the last one always goes).
-pub(crate) struct Throttle {
+#[derive(Debug, Default)]
+pub struct Throttle {
     last: Option<std::time::Instant>,
 }
 
 impl Throttle {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Throttle { last: None }
     }
 
-    pub(crate) fn allow(&mut self, force: bool) -> bool {
+    pub fn allow(&mut self, force: bool) -> bool {
         let now = std::time::Instant::now();
         if force || self.last.is_none_or(|t| now.duration_since(t) >= std::time::Duration::from_secs(1)) {
             self.last = Some(now);
@@ -105,8 +106,8 @@ impl Throttle {
 
 /// Runs a whole request on the calling thread and sends its events: progress, sentences, then
 /// `file_done` or one `error`. The decoded audio is deleted whatever happens.
-#[cfg(target_os = "linux")]
-pub(crate) fn run(request: crate::protocol::FileRequest, cancel: Cancel, models: &crate::models::SpeechModels) {
+#[cfg(feature = "speech")]
+pub fn run(request: crate::protocol::FileRequest, cancel: Cancel, models: &crate::models::SpeechModels) {
     use crate::log;
     use crate::protocol::Outgoing;
     let id = request.request_id.clone();
@@ -130,7 +131,7 @@ pub(crate) fn run(request: crate::protocol::FileRequest, cancel: Cancel, models:
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(feature = "speech")]
 fn run_steps(
     request: &crate::protocol::FileRequest,
     cancel: &Cancel,

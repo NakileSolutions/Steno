@@ -25,8 +25,8 @@ use crate::segmenter::{SAMPLE_RATE, SegmenterConfig, Utterance, UtteranceSegment
 use crate::wav::WavWriter;
 use steno_protocol::{Channel, ErrorCode};
 
-pub(crate) type SegmentFn = Arc<dyn Fn(&Utterance, String) + Send + Sync>;
-pub(crate) type ErrorFn = Arc<dyn Fn(ErrorCode, String, bool) + Send + Sync>;
+pub type SegmentFn = Arc<dyn Fn(&Utterance, String) + Send + Sync>;
+pub type ErrorFn = Arc<dyn Fn(ErrorCode, String, bool) + Send + Sync>;
 
 struct Chunk {
     samples: Vec<f32>,
@@ -36,7 +36,8 @@ struct Chunk {
     wall: jiff::Timestamp,
 }
 
-pub(crate) struct ChannelPipeline {
+#[derive(Debug)]
+pub struct ChannelPipeline {
     tx: Option<Sender<Chunk>>,
     vad: Option<JoinHandle<()>>,
     asr: Option<JoinHandle<()>>,
@@ -59,7 +60,7 @@ const CLOCK_JUMP_SECONDS: f64 = 2.0;
 /// clocks; when it moves by more than `CLOCK_JUMP_SECONDS`, the new offset applies from that
 /// buffer's first sample. A segment's wall-clock time is `start + t1 + offset at t1`.
 #[derive(Debug)]
-pub(crate) struct ClockShifts {
+pub struct ClockShifts {
     /// `(first sample, offset in seconds)`, in increasing sample order.
     shifts: Vec<(usize, f64)>,
 }
@@ -73,7 +74,7 @@ impl Default for ClockShifts {
 impl ClockShifts {
     /// Records the offset measured on a buffer whose first sample is `position`. Returns true
     /// when it moved by more than `CLOCK_JUMP_SECONDS` (the offset is then re-anchored).
-    pub(crate) fn observe(&mut self, position: usize, offset: f64) -> bool {
+    pub fn observe(&mut self, position: usize, offset: f64) -> bool {
         let current = self.shifts.last().map_or(0.0, |s| s.1);
         if (offset - current).abs() < CLOCK_JUMP_SECONDS {
             return false;
@@ -83,7 +84,7 @@ impl ClockShifts {
     }
 
     /// Offset for an utterance ending just before sample `end` (exclusive bound).
-    pub(crate) fn at(&self, end: usize) -> f64 {
+    pub fn at(&self, end: usize) -> f64 {
         self.shifts.iter().rev().find(|s| s.0 < end).map_or(0.0, |s| s.1)
     }
 
@@ -93,7 +94,8 @@ impl ClockShifts {
     }
 }
 
-pub(crate) struct PipelineConfig {
+#[expect(missing_debug_implementations, reason = "holds the segment and error callbacks")]
+pub struct PipelineConfig {
     pub channel: Channel,
     pub session_start: Instant,
     /// Wall clock at `session_start`.
@@ -110,7 +112,7 @@ pub(crate) struct PipelineConfig {
 }
 
 impl ChannelPipeline {
-    pub(crate) fn start(cfg: PipelineConfig) -> ChannelPipeline {
+    pub fn start(cfg: PipelineConfig) -> ChannelPipeline {
         let (tx, rx) = unbounded::<Chunk>();
         let (utx, urx) = unbounded::<Utterance>();
         let channel = cfg.channel;
@@ -140,13 +142,13 @@ impl ChannelPipeline {
         ChannelPipeline { tx: Some(tx), vad: Some(vad), asr: Some(asr), stop }
     }
 
-    pub(crate) fn sender(&self) -> PipelineFeed {
+    pub fn sender(&self) -> PipelineFeed {
         PipelineFeed { tx: self.tx.clone() }
     }
 
     /// Termine le flux : vide le segmenteur, transcrit les énoncés restants, ferme le WAV.
     /// Transcription stops at `STOP_DRAIN_BUDGET`; what is left then is reported (`backlog`).
-    pub(crate) fn finish(&mut self) {
+    pub fn finish(&mut self) {
         self.stop.set(Instant::now() + STOP_DRAIN_BUDGET);
         self.tx = None;
         if let Some(h) = self.vad.take() {
@@ -159,21 +161,22 @@ impl ChannelPipeline {
 }
 
 /// Entrée d'un canal, clonable (rappels du serveur son).
-#[derive(Clone)]
-pub(crate) struct PipelineFeed {
+#[derive(Debug, Clone)]
+pub struct PipelineFeed {
     tx: Option<Sender<Chunk>>,
 }
 
 impl PipelineFeed {
-    pub(crate) fn feed(&self, samples: Vec<f32>) {
+    pub fn feed(&self, samples: Vec<f32>) {
         if let (Some(tx), false) = (&self.tx, samples.is_empty()) {
             let _ = tx.send(Chunk { samples, at: Instant::now(), wall: jiff::Timestamp::now() });
         }
     }
 
-    /// A feed without a pipeline, and a function returning the buffers it received so far.
-    #[cfg(test)]
-    pub(crate) fn for_test() -> (PipelineFeed, impl Fn() -> Vec<Vec<f32>>) {
+    /// A feed without a pipeline, and a function returning the buffers it received so far (tests of
+    /// this crate and of the sidecars, through the `test-support` feature).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test() -> (PipelineFeed, impl Fn() -> Vec<Vec<f32>>) {
         let (tx, rx) = unbounded::<Chunk>();
         (PipelineFeed { tx: Some(tx) }, move || rx.try_iter().map(|c| c.samples).collect())
     }

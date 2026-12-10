@@ -1,0 +1,52 @@
+[package]
+name = "steno-audio-common"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Sténo — system-independent code of the audio sidecars (protocol, models, segmenter, filters, WAV, file import)"
+
+# The pure modules build everywhere, macOS included, so their tests run in `cargo test --workspace`
+# on every system. The heavy parts are features, enabled by the sidecar that uses them
+# (`steno-audio-linux` on Linux): building them on macOS, where the Swift sidecar serves, would
+# only download and compile libraries nothing uses.
+[features]
+# Speech models (sherpa-onnx: download, checks, loading), the live pipeline and its backlog, and
+# the end of `transcribe_file` that runs the models.
+speech = ["dep:sherpa-onnx", "dep:crossbeam-channel", "dep:dirs", "dep:ureq", "dep:bzip2", "dep:sha2", "dep:tar"]
+# Echo cancellation (WebRTC AEC3) on the microphone, with the call app's sound as reference.
+# Without it, `aec::EchoCanceller3::new` returns `None`.
+aec = ["dep:webrtc-audio-processing"]
+# Helpers for the tests of the sidecars that use this crate (`pipeline::PipelineFeed::for_test`).
+test-support = []
+
+[dependencies]
+steno-protocol = { workspace = true }
+serde_json = { workspace = true }
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+regex = { workspace = true }
+unicode-normalization = { workspace = true }
+anyhow = { workspace = true }
+# Decoding of imported recordings (`transcribe_file`): pure Rust, MPL-2.0 (allowed by deny.toml).
+# WAV, MP3, AAC/ALAC in MP4/M4A/MOV, FLAC, Ogg and Matroska/WebM with Vorbis; Opus is decoded by an
+# installed ffmpeg instead (docs/contracts.md §2).
+symphonia = { version = "0.6.1", default-features = false, features = ["aac", "alac", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav", "aiff", "caf"] }
+
+# `speech`
+crossbeam-channel = { version = "0.5", optional = true }
+dirs = { workspace = true, optional = true }
+sherpa-onnx = { version = "2.0.3", optional = true }
+ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs", "proxy-from-env"], optional = true }
+bzip2 = { version = "0.5", optional = true }
+sha2 = { version = "0.10", optional = true }
+tar = { version = "0.4", optional = true }
+
+# `aec`
+webrtc-audio-processing = { version = "2.1", features = ["bundled"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

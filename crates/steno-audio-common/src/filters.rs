@@ -11,12 +11,12 @@ use unicode_normalization::char::is_combining_mark;
 ///   1. l'énoncé est presque silencieux ;
 ///   2. ou c'est une interjection anglaise isolée, brève ou transcrite avec une confiance faible ;
 ///   3. ou c'est une phrase très courte transcrite avec une confiance très faible.
-pub(crate) mod hallucination {
-    pub(crate) const SILENCE_DB: f64 = -55.0;
-    pub(crate) const FILLER_CONFIDENCE: f32 = 0.8;
-    pub(crate) const SHORT_CONFIDENCE: f32 = 0.35;
+pub mod hallucination {
+    pub const SILENCE_DB: f64 = -55.0;
+    pub const FILLER_CONFIDENCE: f32 = 0.8;
+    pub const SHORT_CONFIDENCE: f32 = 0.35;
 
-    pub(crate) const FILLERS: &[&str] = &[
+    pub const FILLERS: &[&str] = &[
         "thank you",
         "thanks",
         "thank god",
@@ -55,7 +55,7 @@ pub(crate) mod hallucination {
     ];
 
     /// Raison de l'écart, ou `None` si la phrase est conservée.
-    pub(crate) fn rejection(text: &str, confidence: Option<f32>, duration: f64, rms_db: f64) -> Option<String> {
+    pub fn rejection(text: &str, confidence: Option<f32>, duration: f64, rms_db: f64) -> Option<String> {
         let norm = normalized(text);
         if norm.is_empty() {
             return Some("texte vide".into());
@@ -77,13 +77,13 @@ pub(crate) mod hallucination {
     }
 
     /// Minuscules, sans ponctuation ni espaces superflus.
-    pub(crate) fn normalized(text: &str) -> String {
+    pub fn normalized(text: &str) -> String {
         let lowered: String = text.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
         lowered.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
     /// Niveau moyen (RMS) d'un énoncé, en dBFS (−120 sans signal).
-    pub(crate) fn rms_db(samples: &[f32]) -> f64 {
+    pub fn rms_db(samples: &[f32]) -> f64 {
         if samples.is_empty() {
             return -120.0;
         }
@@ -101,7 +101,7 @@ pub(crate) mod hallucination {
 /// - les entrées de moins de 4 caractères normalisés sont ignorées ;
 /// - une fenêtre de plusieurs mots ne franchit pas la ponctuation (espaces et tirets seulement).
 #[derive(Debug, Clone)]
-pub(crate) struct VocabularyCorrector {
+pub struct VocabularyCorrector {
     entries: Vec<Entry>,
     max_window: usize,
 }
@@ -121,7 +121,7 @@ struct Token {
 }
 
 impl VocabularyCorrector {
-    pub(crate) fn new(vocabulary: &[String]) -> Self {
+    pub fn new(vocabulary: &[String]) -> Self {
         let mut entries: Vec<Entry> = vec![];
         for raw in vocabulary {
             let canonical = raw.trim().to_string();
@@ -137,11 +137,11 @@ impl VocabularyCorrector {
     }
 
     #[cfg(test)]
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
-    pub(crate) fn correct(&self, text: &str) -> String {
+    pub fn correct(&self, text: &str) -> String {
         if self.entries.is_empty() || text.is_empty() {
             return text.to_string();
         }
@@ -231,7 +231,7 @@ impl VocabularyCorrector {
     }
 }
 
-pub(crate) fn max_distance(n: usize) -> usize {
+pub fn max_distance(n: usize) -> usize {
     match n {
         0..=4 => 0,
         5..=8 => 1,
@@ -240,7 +240,7 @@ pub(crate) fn max_distance(n: usize) -> usize {
 }
 
 /// Distance de Levenshtein bornée (renvoie `limit + 1` dès que la borne est dépassée).
-pub(crate) fn levenshtein(a: &[char], b: &[char], limit: usize) -> usize {
+pub fn levenshtein(a: &[char], b: &[char], limit: usize) -> usize {
     if a == b {
         return 0;
     }
@@ -291,7 +291,7 @@ pub(crate) fn levenshtein(a: &[char], b: &[char], limit: usize) -> usize {
 /// - a letter right after a number is a unit (`12 h 30`, `3 m`, `5 p.m.`);
 /// - a letter followed by a dot and a lowercase word is an abbreviation (`p. ex.`), and
 ///   `i.e.` / `e.g.` are kept.
-pub(crate) fn normalize_letters(text: &str, language: Option<&str>) -> String {
+pub fn normalize_letters(text: &str, language: Option<&str>) -> String {
     let words = word_letters(language);
     let tokens = tokenize(text);
     let mut result = String::new();
@@ -327,7 +327,7 @@ pub(crate) fn normalize_letters(text: &str, language: Option<&str>) -> String {
 /// ignored), lowercase: `a` and `y` in every language, as without a language (older core), plus
 /// Spanish `e o u` (and, or), Italian `e i o` (and, the, or), Portuguese `e o` (and, the),
 /// Dutch `u` (you). German has none of its own. Same lists as `SpelledLetters.wordLetters`.
-fn word_letters(language: Option<&str>) -> &'static [char] {
+pub fn word_letters(language: Option<&str>) -> &'static [char] {
     let code = language.and_then(|l| l.trim().split(['-', '_']).next()).unwrap_or_default().to_ascii_lowercase();
     match code.as_str() {
         "es" => &['a', 'e', 'o', 'u', 'y'],
@@ -572,7 +572,7 @@ fn letters_edit(run: &[usize], tokens: &[Token], text: &str, words: &[char]) -> 
 }
 
 /// Minuscules, sans accents, lettres et chiffres seulement.
-pub(crate) fn normalize(s: &str) -> String {
+pub fn normalize(s: &str) -> String {
     s.nfd().filter(|c| !is_combining_mark(*c)).flat_map(char::to_lowercase).filter(|c| c.is_alphanumeric()).collect()
 }
 

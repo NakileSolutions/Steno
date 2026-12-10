@@ -13,15 +13,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::aec::EchoCanceller3;
 use crate::calls::PlaybackStream;
-use crate::levels::LevelMeter;
-use crate::log::{self, RateLimiter};
-use crate::models::SpeechModels;
-use crate::pipeline::{ChannelPipeline, PipelineConfig, PipelineFeed};
-use crate::protocol::{Outgoing, SegmentPayload};
 use crate::pulse::{DeviceSnapshot, Pulse, RecordSource};
-use crate::wav::WavWriter;
+use steno_audio_common::aec::EchoCanceller3;
+use steno_audio_common::levels::LevelMeter;
+use steno_audio_common::log::{self, RateLimiter};
+use steno_audio_common::models::SpeechModels;
+use steno_audio_common::pipeline::{ChannelPipeline, PipelineConfig, PipelineFeed};
+use steno_audio_common::protocol::{Outgoing, SegmentPayload};
+use steno_audio_common::wav::WavWriter;
 use steno_protocol::{Channel, ErrorCode, iso8601};
 
 #[derive(Debug, Clone)]
@@ -438,7 +438,8 @@ impl Session {
         };
         let me = make(Channel::Me, me_wav);
         let them = make(Channel::Them, them_wav);
-        let aec = if !cfg.room && crate::aec::wanted(devices.default_output_is_headphones()) { EchoCanceller3::new() } else { None };
+        let aec =
+            if !cfg.room && steno_audio_common::aec::wanted(devices.default_output_is_headphones()) { EchoCanceller3::new() } else { None };
         if !cfg.room {
             log::info(if aec.is_some() {
                 "annulation d'écho active (WebRTC AEC3, sortie sur haut-parleurs)"
@@ -676,7 +677,7 @@ impl Session {
         if self.cfg.room {
             return;
         }
-        let wanted = crate::aec::wanted(devices.default_output_is_headphones());
+        let wanted = steno_audio_common::aec::wanted(devices.default_output_is_headphones());
         let mut aec = lock(&self.shared.aec);
         if wanted && aec.is_none() {
             *aec = EchoCanceller3::new();

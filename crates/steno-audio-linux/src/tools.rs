@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::calls;
-use crate::protocol::WatchedApp;
 use crate::pulse::{Pulse, PulseEvent, RecordSource};
+use steno_audio_common::protocol::WatchedApp;
 
 fn connect() -> Option<Pulse> {
     let (pulse, events) = Pulse::start();
@@ -81,7 +81,7 @@ pub(crate) fn list_audio_processes(apps: &[WatchedApp]) -> i32 {
 }
 
 pub(crate) fn transcribe_file(path: &Path) -> i32 {
-    let samples = match crate::wav::load_mono_16k(path) {
+    let samples = match steno_audio_common::wav::load_mono_16k(path) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("ERREUR : {e:#}");
@@ -89,7 +89,7 @@ pub(crate) fn transcribe_file(path: &Path) -> i32 {
         }
     };
     let t = Instant::now();
-    let r = match crate::models::Recognizer::load() {
+    let r = match steno_audio_common::models::Recognizer::load() {
         Ok(r) => r,
         Err(e) => {
             eprintln!("ERREUR : {e:#}");
@@ -98,13 +98,13 @@ pub(crate) fn transcribe_file(path: &Path) -> i32 {
     };
     println!("Parakeet v3 chargé en {:.1} s", t.elapsed().as_secs_f64());
     // Découpage comme en direct : VAD Silero + segmenteur.
-    crate::models::fetch_vad_model();
-    let mut vad = crate::models::ChannelVad::make();
-    let mut seg = crate::segmenter::UtteranceSegmenter::new(Default::default());
+    steno_audio_common::models::fetch_vad_model();
+    let mut vad = steno_audio_common::models::ChannelVad::make();
+    let mut seg = steno_audio_common::segmenter::UtteranceSegmenter::new(Default::default());
     let mut utterances = vec![];
-    for frame in samples.chunks(crate::models::VAD_FRAME) {
+    for frame in samples.chunks(steno_audio_common::models::VAD_FRAME) {
         let mut f = frame.to_vec();
-        f.resize(crate::models::VAD_FRAME, 0.0);
+        f.resize(steno_audio_common::models::VAD_FRAME, 0.0);
         let p = vad.probability(&f);
         utterances.extend(seg.push(&f, p));
     }
@@ -171,7 +171,7 @@ pub(crate) fn record(seconds: f64, dir: &Path, apps: &[WatchedApp]) -> i32 {
         let lv = |b: &Arc<Mutex<Vec<f32>>>| {
             let v = b.lock().unwrap_or_else(|e| e.into_inner());
             let tail = &v[v.len().saturating_sub(16_000)..];
-            crate::levels::dbfs(tail)
+            steno_audio_common::levels::dbfs(tail)
         };
         println!("{:>4.0} s  moi {:>6.1} dBFS  eux {:>6.1} dBFS", start.elapsed().as_secs_f64(), lv(&me), lv(&them));
     }
@@ -181,7 +181,7 @@ pub(crate) fn record(seconds: f64, dir: &Path, apps: &[WatchedApp]) -> i32 {
     std::thread::sleep(Duration::from_millis(200));
     for (name, buf) in [("me.wav", &me), ("them.wav", &them)] {
         let path = dir.join(name);
-        match crate::wav::WavWriter::create_new(&path, 16_000).and_then(|mut w| {
+        match steno_audio_common::wav::WavWriter::create_new(&path, 16_000).and_then(|mut w| {
             w.append(&buf.lock().unwrap_or_else(|e| e.into_inner()))?;
             w.close()
         }) {

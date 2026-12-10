@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use jiff::ZonedDateTime;
 
-use crate::ical;
+use steno_audio_common::ical;
 use steno_protocol::{CalendarAttendee, CalendarEvent, PermissionValue, iso8601};
 
 /// Largest calendar source read, in bytes: a `.ics` file or address, or the events of one Evolution
@@ -60,10 +60,11 @@ fn read_source_file(path: &Path, max: u64, what: &str) -> Option<String> {
 /// Notes in the log that a calendar source is left out, at most once an hour per source kind and
 /// reason (the calendar is read on every planning refresh). Never its path or address.
 fn warn_source(what: &str, why: &str, max: u64) {
-    static WARNED: std::sync::LazyLock<crate::log::RateLimiter> = std::sync::LazyLock::new(|| crate::log::RateLimiter::new(3600));
+    static WARNED: std::sync::LazyLock<steno_audio_common::log::RateLimiter> =
+        std::sync::LazyLock::new(|| steno_audio_common::log::RateLimiter::new(3600));
     if WARNED.allow(&format!("{what}/{why}")) {
         let why = if why == "too large" { format!("over {} KB", max / 1024) } else { why.to_string() };
-        crate::log::warn(&format!("calendar: {what} left out ({why})"));
+        steno_audio_common::log::warn(&format!("calendar: {what} left out ({why})"));
     }
 }
 
@@ -347,7 +348,7 @@ fn url_agent() -> ureq::AgentBuilder {
 fn fetch_url(url: &str) -> Option<String> {
     let response = url_agent().build().get(url).call().map_err(|e| {
         if e.kind() == ureq::ErrorKind::InsecureRequestHttpsOnly {
-            crate::log::warn("calendar: a .ics address of calendars.txt redirects to http://, refused");
+            steno_audio_common::log::warn("calendar: a .ics address of calendars.txt redirects to http://, refused");
         }
     });
     let body = response.ok().and_then(|r| match read_bounded_text(r.into_reader(), MAX_SOURCE_BYTES) {
@@ -358,7 +359,7 @@ fn fetch_url(url: &str) -> Option<String> {
         }
     });
     if body.is_none() {
-        crate::log::warn("calendrier : adresse .ics injoignable");
+        steno_audio_common::log::warn("calendrier : adresse .ics injoignable");
     }
     body
 }
@@ -413,9 +414,10 @@ pub(crate) fn entry_source(entry: &str, home: &Path) -> EntrySource {
 /// Warns about refused `http://` entries at most once an hour per host (the calendar is read
 /// on every planning refresh).
 fn warn_insecure(host: &str) {
-    static WARNED: std::sync::LazyLock<crate::log::RateLimiter> = std::sync::LazyLock::new(|| crate::log::RateLimiter::new(3600));
+    static WARNED: std::sync::LazyLock<steno_audio_common::log::RateLimiter> =
+        std::sync::LazyLock::new(|| steno_audio_common::log::RateLimiter::new(3600));
     if WARNED.allow(host) {
-        crate::log::warn(&format!(
+        steno_audio_common::log::warn(&format!(
             "calendar: ignoring the http:// address for host {host} in calendars.txt: secret calendar addresses are only fetched over https:// (replace http:// with https://)"
         ));
     }

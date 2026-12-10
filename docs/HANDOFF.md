@@ -42,7 +42,8 @@ Product rules added after the initial plan (applied everywhere):
 | `app/src-tauri` | Tauri 2 app: status bar, windows, global shortcuts, notifications, every API command |
 | `app/ui` | Svelte 5 + Vite + TS, fake backend, HTTP backend, Vitest and Playwright tests |
 | `audio/StenoAudio` | Swift sidecar: Teams process tap, microphone with echo cancellation, FluidAudio, diarization, spikes |
-| `crates/steno-audio-linux` | Rust sidecar for Linux, same protocol: PulseAudio / PipeWire, WebRTC AEC, sherpa-onnx (Parakeet, Canary, Silero, pyannote), EDS / .ics calendar |
+| `crates/steno-audio-linux` | Rust sidecar for Linux, same protocol: PulseAudio / PipeWire capture and devices, `/proc`, X11 window titles, EDS / .ics calendar sources, the protocol controller |
+| `crates/steno-audio-common` | Rust lib: the system-independent code of the audio sidecars (protocol handling, sherpa-onnx models (Parakeet, Canary, Silero, pyannote), live pipeline, filters, WebRTC AEC, WAV, recording import, iCalendar expansion, call and title heuristics), used by `steno-audio-linux` and meant for a future Windows sidecar (`docs/spikes.md`, S6) |
 | `crates/steno-llm` | Rust bin `steno-llm` (Cargo: `steno-llm-runner`): local AI helper, llama.cpp via `llama-cpp-2`, summaries only, JSON block constrained by a grammar |
 | `agent/` | `INSTRUCTIONS.md`, playbooks (`playbooks/`), `policy.toml`, the `steno` skill installed in the user's agent (`skills/steno/`), local model catalogue `local-models.json` |
 | `fixtures/` | synthetic 45-min daily, expected results, fake agent CLIs and local AI helper (`fake-bin/`: `agy`, `claude`, `codex`, `grok`, `steno-llm`) |

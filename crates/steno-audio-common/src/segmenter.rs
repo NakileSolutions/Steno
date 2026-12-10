@@ -7,10 +7,11 @@
 use crate::levels::dbfs;
 use crate::resample::samples;
 
-pub(crate) const SAMPLE_RATE: usize = 16_000;
+pub const SAMPLE_RATE: usize = 16_000;
 
 /// VAD de repli par énergie, avec plancher de bruit adaptatif. Renvoie 0 ou 1.
-pub(crate) struct EnergyVad {
+#[derive(Debug)]
+pub struct EnergyVad {
     pub margin_db: f64,
     pub absolute_min_db: f64,
     pub noise_floor_db: f64,
@@ -23,7 +24,7 @@ impl Default for EnergyVad {
 }
 
 impl EnergyVad {
-    pub(crate) fn probability(&mut self, frame: &[f32]) -> f32 {
+    pub fn probability(&mut self, frame: &[f32]) -> f32 {
         let db = dbfs(frame);
         let threshold = self.absolute_min_db.max(self.noise_floor_db + self.margin_db);
         let speech = db > threshold;
@@ -39,7 +40,7 @@ impl EnergyVad {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Utterance {
+pub struct Utterance {
     pub samples: Vec<f32>,
     /// Position du premier échantillon (échantillons depuis `start`).
     pub start_sample: usize,
@@ -52,19 +53,19 @@ pub(crate) struct Utterance {
 }
 
 impl Utterance {
-    pub(crate) fn t0(&self) -> f64 {
+    pub fn t0(&self) -> f64 {
         self.start_sample as f64 / self.sample_rate as f64
     }
-    pub(crate) fn t1(&self) -> f64 {
+    pub fn t1(&self) -> f64 {
         self.end_sample as f64 / self.sample_rate as f64
     }
-    pub(crate) fn duration(&self) -> f64 {
+    pub fn duration(&self) -> f64 {
         self.t1() - self.t0()
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct SegmenterConfig {
+pub struct SegmenterConfig {
     pub sample_rate: usize,
     /// Silence qui clôt un énoncé.
     pub silence_ms: usize,
@@ -100,7 +101,8 @@ impl Default for SegmenterConfig {
 }
 
 /// Machine à états de découpage. Aucune dépendance au temps réel.
-pub(crate) struct UtteranceSegmenter {
+#[derive(Debug)]
+pub struct UtteranceSegmenter {
     pub config: SegmenterConfig,
     /// Nombre total d'échantillons consommés (horloge de la session, en échantillons).
     pub position: usize,
@@ -113,7 +115,7 @@ pub(crate) struct UtteranceSegmenter {
 }
 
 impl UtteranceSegmenter {
-    pub(crate) fn new(config: SegmenterConfig) -> Self {
+    pub fn new(config: SegmenterConfig) -> Self {
         UtteranceSegmenter {
             config,
             position: 0,
@@ -127,7 +129,7 @@ impl UtteranceSegmenter {
     }
 
     #[cfg(test)]
-    pub(crate) fn is_in_utterance(&self) -> bool {
+    pub fn is_in_utterance(&self) -> bool {
         self.active
     }
 
@@ -148,7 +150,7 @@ impl UtteranceSegmenter {
     }
 
     /// Pousse une trame et sa probabilité de parole ; renvoie les énoncés terminés.
-    pub(crate) fn push(&mut self, frame: &[f32], probability: f32) -> Vec<Utterance> {
+    pub fn push(&mut self, frame: &[f32], probability: f32) -> Vec<Utterance> {
         if frame.is_empty() {
             return vec![];
         }
@@ -192,7 +194,7 @@ impl UtteranceSegmenter {
     }
 
     /// Clôt l'énoncé en cours (fin de capture).
-    pub(crate) fn flush(&mut self) -> Option<Utterance> {
+    pub fn flush(&mut self) -> Option<Utterance> {
         if !self.active {
             self.pre_roll.clear();
             return None;
@@ -201,7 +203,7 @@ impl UtteranceSegmenter {
     }
 
     /// Trou dans le flux : clôt l'énoncé et avance l'horloge.
-    pub(crate) fn skip(&mut self, samples: usize) -> Option<Utterance> {
+    pub fn skip(&mut self, samples: usize) -> Option<Utterance> {
         let u = self.flush();
         self.pre_roll.clear();
         self.position += samples;

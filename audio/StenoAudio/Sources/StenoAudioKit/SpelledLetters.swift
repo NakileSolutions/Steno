@@ -2,7 +2,7 @@
 // vocabulary's): « une p d f » → « une PDF », « le P.D.F. est prêt » → « le PDF est prêt »,
 // « le plan b » → « le plan B ». Runs before `VocabularyCorrector`, which can then set the
 // casing (« r o p a » → « ROPA » → « RoPA »). Same rules and tests as `normalize_letters` in
-// the Linux sidecar (crates/steno-audio-linux/src/filters.rs).
+// the Linux sidecar (crates/steno-audio-common/src/filters.rs).
 //
 // Only single ASCII letters count (« à », « ô » are words). Guards:
 // - « a » and « y » are words in French and English, and the meeting's `language` adds its own

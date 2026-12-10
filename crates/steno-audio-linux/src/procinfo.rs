@@ -4,13 +4,7 @@
 
 use std::path::Path;
 
-#[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct ProcInfo {
-    pub pid: u32,
-    pub ppid: Option<u32>,
-    /// Noms à comparer aux préfixes : `comm`, nom de l'exécutable, identifiant Flatpak, nom du snap.
-    pub names: Vec<String>,
-}
+pub(crate) use steno_audio_common::calls::ProcInfo;
 
 fn read(path: impl AsRef<Path>) -> Option<String> {
     std::fs::read_to_string(path).ok()

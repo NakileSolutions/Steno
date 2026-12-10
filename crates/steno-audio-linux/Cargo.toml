@@ -10,37 +10,31 @@ description = "Sténo — sidecar audio Linux (PulseAudio / PipeWire, Parakeet v
 [features]
 default = ["aec"]
 # Annulation d'écho (WebRTC AEC3) sur le micro, avec le son de l'app d'appel comme référence.
-aec = ["dep:webrtc-audio-processing"]
+aec = ["steno-audio-common/aec"]
 
 [dependencies]
-steno-protocol = { workspace = true }
-serde_json = { workspace = true }
-jiff = { workspace = true, features = ["tzdb-bundle-always"] }
-regex = { workspace = true }
-unicode-normalization = { workspace = true }
-anyhow = { workspace = true }
 libc = "0.2"
-# Decoding of imported recordings (`transcribe_file`): pure Rust, MPL-2.0 (allowed by deny.toml).
-# WAV, MP3, AAC/ALAC in MP4/M4A/MOV, FLAC, Ogg and Matroska/WebM with Vorbis; Opus is decoded by an
-# installed ffmpeg instead (docs/contracts.md §2). Not Linux-only: its tests run on macOS too.
-symphonia = { version = "0.6.1", default-features = false, features = ["aac", "alac", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav", "aiff", "caf"] }
 
 # Capture, modèles et fenêtres : Linux seulement (sur macOS, c'est le sidecar Swift qui sert ;
 # ce crate y compile en binaire vide pour que `cargo test --workspace` reste vert).
+# The system-independent code lives in `steno-audio-common`, whose tests run on every system.
 [target.'cfg(target_os = "linux")'.dependencies]
+steno-audio-common = { workspace = true, features = ["speech"] }
+steno-protocol = { workspace = true }
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+anyhow = { workspace = true }
 crossbeam-channel = "0.5"
 dirs = { workspace = true }
 libpulse-binding = "2.30"
-sherpa-onnx = "2.0.3"
-webrtc-audio-processing = { version = "2.1", features = ["bundled"], optional = true }
 x11rb = { version = "0.14", default-features = false }
 ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs", "proxy-from-env"] }
-bzip2 = "0.5"
-sha2 = "0.10"
-tar = "0.4"
 rusqlite = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+steno-audio-common = { workspace = true, features = ["speech", "test-support"] }
+
 [dev-dependencies]
+serde_json = { workspace = true }
 tempfile = "3"
 
 [lints]

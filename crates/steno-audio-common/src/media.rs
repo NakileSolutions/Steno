@@ -16,13 +16,13 @@ use steno_protocol::ErrorCode;
 use crate::wav::WavWriter;
 
 /// Rate of the decoded audio.
-pub(crate) const RATE: u32 = 16_000;
+pub const RATE: u32 = 16_000;
 /// Shortest audio worth transcribing, in seconds.
-pub(crate) const MINIMUM_SECONDS: f64 = 0.5;
+pub const MINIMUM_SECONDS: f64 = 0.5;
 
 /// Why a file cannot be transcribed, with its protocol code.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum FileError {
+pub enum FileError {
     Unsupported(String),
     Damaged(String),
     Protected,
@@ -32,7 +32,7 @@ pub(crate) enum FileError {
 }
 
 impl FileError {
-    pub(crate) fn code(&self) -> ErrorCode {
+    pub fn code(&self) -> ErrorCode {
         match self {
             FileError::Unsupported(_) => ErrorCode::FileUnsupported,
             FileError::Damaged(_) => ErrorCode::FileDamaged,
@@ -44,7 +44,7 @@ impl FileError {
     }
 
     /// Message for the log and the `error` event (the core shows its own text for each code).
-    pub(crate) fn message(&self) -> String {
+    pub fn message(&self) -> String {
         match self {
             FileError::Unsupported(why) => format!("Format de fichier non pris en charge : {why}"),
             FileError::Damaged(why) => format!("Fichier endommagé ou incomplet : {why}"),
@@ -58,14 +58,14 @@ impl FileError {
 
 /// Cancellation flag shared by the controller and a running transcription.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Cancel(Arc<AtomicBool>);
+pub struct Cancel(Arc<AtomicBool>);
 
 impl Cancel {
-    pub(crate) fn cancel(&self) {
+    pub fn cancel(&self) {
         self.0.store(true, Ordering::SeqCst);
     }
 
-    pub(crate) fn check(&self) -> Result<(), FileError> {
+    pub fn check(&self) -> Result<(), FileError> {
         if self.0.load(Ordering::SeqCst) { Err(FileError::Cancelled) } else { Ok(()) }
     }
 }
@@ -147,7 +147,7 @@ fn write_error(e: anyhow::Error) -> FileError {
 /// Decodes the first audio track of `path` into a 16 kHz mono WAV at `out`, and returns its
 /// length in seconds. `progress(done, total)` gets the seconds decoded and the file's length (0
 /// when unknown). `ffmpeg`: the program tried when Symphonia cannot decode the file (`None`: none).
-pub(crate) fn decode_to_wav(
+pub fn decode_to_wav(
     path: &Path,
     out: &Path,
     cancel: &Cancel,
@@ -317,7 +317,7 @@ fn decode_with_ffmpeg(
 /// The `ffmpeg` the core found (`steno_protocol::FFMPEG_ENV`): an absolute path to an existing
 /// file, else none. The sidecar never looks programs up itself (the core does, with the PATH of the
 /// user's login shell).
-pub(crate) fn ffmpeg_from_core() -> Option<String> {
+pub fn ffmpeg_from_core() -> Option<String> {
     std::env::var(steno_protocol::FFMPEG_ENV).ok().filter(|p| Path::new(p).is_absolute() && Path::new(p).is_file())
 }
 
@@ -388,13 +388,13 @@ fn looks_protected(path: &Path) -> bool {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+pub mod tests {
     use super::*;
     use crate::post::ClipSource;
 
     /// Bursts of a 220 Hz tone (`seconds` each) separated by `gap` seconds of silence, at `rate`.
     #[expect(clippy::cast_possible_truncation, reason = "samples within [-0.3, 0.3]")]
-    pub(crate) fn bursts(count: usize, seconds: f64, gap: f64, rate: u32) -> Vec<f32> {
+    pub fn bursts(count: usize, seconds: f64, gap: f64, rate: u32) -> Vec<f32> {
         let r = f64::from(rate);
         let silence = |s: f64| vec![0.0f32; crate::resample::samples(s * r)];
         let mut out = silence(gap);
@@ -410,7 +410,7 @@ pub(crate) mod tests {
 
     /// A PCM WAV of `channels` interleaved 16-bit channels at `rate` (the same signal in each).
     #[expect(clippy::cast_possible_truncation, reason = "samples clamped to [-1, 1] before the 16-bit scale")]
-    pub(crate) fn wav_bytes(samples: &[f32], rate: u32, channels: u16) -> Vec<u8> {
+    pub fn wav_bytes(samples: &[f32], rate: u32, channels: u16) -> Vec<u8> {
         let data_len = u32::try_from(samples.len() * 2 * usize::from(channels)).unwrap();
         let mut v = Vec::new();
         v.extend_from_slice(b"RIFF");

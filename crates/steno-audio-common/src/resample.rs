@@ -3,14 +3,14 @@
 
 /// `x` as a position or a number of samples: without its decimals, 0 for a negative number or NaN,
 /// and at most `usize::MAX`.
-pub(crate) fn samples(x: f64) -> usize {
+pub fn samples(x: f64) -> usize {
     #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a float-to-integer cast saturates, as documented above")]
     let n = x as usize;
     n
 }
 
 /// Interpolation linéaire avec un filtre passe-bas simple (moyenne glissante) en sous-échantillonnage.
-pub(crate) fn linear(input: &[f32], from: f64, to: f64) -> Vec<f32> {
+pub fn linear(input: &[f32], from: f64, to: f64) -> Vec<f32> {
     if input.is_empty() || from <= 0.0 || to <= 0.0 || (from - to).abs() < 1e-9 {
         return input.to_vec();
     }

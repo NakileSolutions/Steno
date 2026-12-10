@@ -332,7 +332,7 @@ fn run(rx: Receiver<Req>, events: Sender<PulseEvent>, waker: Waker) {
             Ok(()) => return, // canal de requêtes fermé : arrêt
             Err(e) => {
                 if !announced_down {
-                    crate::log::warn(&format!("serveur son : {e:#} ; nouvel essai toutes les 2 s"));
+                    steno_audio_common::log::warn(&format!("serveur son : {e:#} ; nouvel essai toutes les 2 s"));
                     announced_down = true;
                 }
                 let _ = events.send(PulseEvent::Disconnected);
@@ -385,7 +385,7 @@ fn session(rx: &Receiver<Req>, events: &Sender<PulseEvent>, waker: &Waker, conne
         }
     }
     *connected = true;
-    crate::log::info("serveur son connecté");
+    steno_audio_common::log::info("serveur son connecté");
     let _ = events.send(PulseEvent::Connected);
 
     {
@@ -469,7 +469,7 @@ fn serve<S: Server>(server: &mut S, streams: &mut HashMap<u64, S::Stream>, req: 
                 } else {
                     // The caller stopped waiting (timeout) and never learned this id: nothing
                     // would ever close the stream, so close it now.
-                    crate::log::warn(&format!("recording stream {id} opened after its caller gave up; closing it"));
+                    steno_audio_common::log::warn(&format!("recording stream {id} opened after its caller gave up; closing it"));
                     server.close(stream);
                 }
             }
@@ -517,7 +517,7 @@ impl Server for Live<'_> {
     fn play(&mut self, device: Option<&str>, samples: Vec<f32>, rate: u32) {
         match play(self.ctx, device, samples, rate) {
             Ok(s) => self.players.push(s),
-            Err(e) => crate::log::warn(&format!("signal sonore : {e:#}")),
+            Err(e) => steno_audio_common::log::warn(&format!("signal sonore : {e:#}")),
         }
     }
 }

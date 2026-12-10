@@ -2,40 +2,12 @@
 //! (PulseAudio / PipeWire), VAD, transcription Parakeet (sherpa-onnx), diarisation et
 //! retranscription de fin de réunion. Même protocole JSON lines que le sidecar Swift de macOS
 //! (docs/contracts.md §2). Journaux sur stderr uniquement.
-#![cfg_attr(
-    all(test, not(target_os = "linux")),
-    allow(dead_code, reason = "outside Linux only the unit tests use these modules: the capture code that calls them is compiled out")
-)]
+//!
+//! The system-independent code (protocol, models, pipeline, filters, WAV, recording import, echo
+//! cancellation, pure call heuristics) is in `steno-audio-common`; this crate keeps what depends
+//! on Linux: PulseAudio / PipeWire, `/proc`, X11 and the Evolution calendar.
 
-// Logique pure, testée sur toutes les plateformes.
-#[cfg(all(unix, any(target_os = "linux", test)))]
-mod filejob;
-#[cfg(any(target_os = "linux", test))]
-mod filters;
-#[cfg(any(target_os = "linux", test))]
-mod levels;
-#[cfg(all(unix, any(target_os = "linux", test)))]
-mod media;
-#[cfg(any(target_os = "linux", test))]
-mod post;
-#[cfg(any(target_os = "linux", test))]
-mod protocol;
-#[cfg(any(target_os = "linux", test))]
-mod resample;
-#[cfg(any(target_os = "linux", test))]
-mod segmenter;
-#[cfg(any(target_os = "linux", test))]
-mod text;
-#[cfg(any(target_os = "linux", test))]
-mod titles;
-#[cfg(all(unix, any(target_os = "linux", test)))]
-mod wav;
-
-// Capture, modèles et fenêtres : Linux.
-#[cfg(target_os = "linux")]
-mod aec;
-#[cfg(target_os = "linux")]
-mod backlog;
+// Linux only: sound server, processes, windows, calendar.
 #[cfg(target_os = "linux")]
 mod calendar;
 #[cfg(target_os = "linux")]
@@ -47,30 +19,11 @@ mod controller;
 #[cfg(target_os = "linux")]
 mod devices;
 #[cfg(target_os = "linux")]
-mod ical;
-#[cfg(target_os = "linux")]
-mod log;
-#[cfg(target_os = "linux")]
-mod models;
-#[cfg(target_os = "linux")]
-mod pipeline;
-#[cfg(target_os = "linux")]
 mod procinfo;
 #[cfg(target_os = "linux")]
 mod pulse;
 #[cfg(target_os = "linux")]
 mod x11;
-
-#[cfg(all(not(target_os = "linux"), test))]
-mod log {
-    pub(crate) fn debug(_m: &str) {}
-    pub(crate) fn warn(m: &str) {
-        eprintln!("[steno-audio] WARN {m}");
-    }
-    pub(crate) fn info(m: &str) {
-        eprintln!("[steno-audio] INFO {m}");
-    }
-}
 
 #[cfg(not(target_os = "linux"))]
 fn main() {
@@ -88,7 +41,7 @@ mod linux {
     use std::io::BufRead;
     use std::path::PathBuf;
 
-    use crate::protocol::{self, WatchedApp};
+    use steno_audio_common::protocol::{self, WatchedApp};
 
     const USAGE: &str = "steno-audio {VERSION} (Linux) — sidecar audio de Sténo
 
@@ -217,7 +170,7 @@ Variables d'environnement :
             }
             Some("--list-devices") => crate::tools::list_devices(),
             Some("--list-audio-processes") => crate::tools::list_audio_processes(&apps_option(&args[1..])),
-            Some("--prefetch-models") => match crate::models::prefetch() {
+            Some("--prefetch-models") => match steno_audio_common::models::prefetch() {
                 Ok(()) => 0,
                 Err(e) => {
                     eprintln!("ERREUR : {e:#}");

@@ -13,12 +13,13 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, select, unbounded};
 
-use crate::calls::{CallMonitor, CallSnapshot, MonitorEvent, resolve_capture};
+use crate::calls::{CallMonitor, CallSnapshot, MonitorEvent};
 use crate::capture::{Session, SessionConfig, SessionOutput, TapTargets};
-use crate::log;
-use crate::models::{self, SpeechModels};
-use crate::protocol::{self, Command, Outgoing, PermissionsSnapshot, StartOptions, selection_label};
 use crate::pulse::{DeviceSnapshot, Pulse, PulseEvent, RecordSource};
+use steno_audio_common::calls::resolve_capture;
+use steno_audio_common::log;
+use steno_audio_common::models::{self, SpeechModels};
+use steno_audio_common::protocol::{self, Command, Outgoing, PermissionsSnapshot, StartOptions, selection_label};
 use steno_protocol::{AudioDevices, CaptureState, ErrorCode, PermissionValue};
 
 pub(crate) static SHUTDOWN: AtomicBool = AtomicBool::new(false);
@@ -100,7 +101,7 @@ pub(crate) struct Controller {
     shutting_down: bool,
     calendar_jobs: Sender<CalendarRange>,
     /// The `transcribe_file` in progress (one at a time): its request id and cancellation flag.
-    file_job: Arc<Mutex<Option<(String, crate::media::Cancel)>>>,
+    file_job: Arc<Mutex<Option<(String, steno_audio_common::media::Cancel)>>>,
 }
 
 impl Controller {
@@ -420,7 +421,7 @@ impl Controller {
 
     /// Starts a `transcribe_file` on a thread of its own; a second request while one runs is refused.
     fn transcribe_file(&mut self, request: protocol::FileRequest) {
-        let cancel = crate::media::Cancel::default();
+        let cancel = steno_audio_common::media::Cancel::default();
         {
             let mut job = self.file_job.lock().unwrap_or_else(|e| e.into_inner());
             if job.is_some() {
@@ -435,7 +436,7 @@ impl Controller {
         }
         let (job, models, active) = (self.file_job.clone(), self.models.clone(), self.session_active.clone());
         let spawned = std::thread::Builder::new().name("steno.file".into()).spawn(move || {
-            crate::filejob::run(request, cancel, &models);
+            steno_audio_common::filejob::run(request, cancel, &models);
             *job.lock().unwrap_or_else(|e| e.into_inner()) = None;
             unload_if_idle(&models, &active);
         });
@@ -669,7 +670,7 @@ fn diarize(pending: Option<Arc<StopSignal>>, meeting_id: String, dir: PathBuf, f
         });
         return;
     }
-    let samples = match crate::wav::load_mono_16k(&path) {
+    let samples = match steno_audio_common::wav::load_mono_16k(&path) {
         Ok(s) => s,
         Err(e) => {
             log::send(&Outgoing::Error {
@@ -681,7 +682,7 @@ fn diarize(pending: Option<Arc<StopSignal>>, meeting_id: String, dir: PathBuf, f
         }
     };
     // Personne n'a parlé côté appel (fichier vide ou silencieux) : rien à attribuer.
-    if samples.len() < 16_000 || crate::levels::dbfs(&samples) < -70.0 {
+    if samples.len() < 16_000 || steno_audio_common::levels::dbfs(&samples) < -70.0 {
         log::info(&format!("diarisation : aucune voix dans {file}"));
         log::send(&Outgoing::Diarization { meeting_id, turns: vec![] });
         return;
@@ -689,7 +690,7 @@ fn diarize(pending: Option<Arc<StopSignal>>, meeting_id: String, dir: PathBuf, f
     let started = Instant::now();
     match models::diarize(&samples) {
         Ok(raw) => {
-            let turns = crate::post::turns(&raw, 0.3);
+            let turns = steno_audio_common::post::turns(&raw, 0.3);
             let speakers: std::collections::HashSet<&str> = turns.iter().map(|t| t.speaker.as_str()).collect();
             log::info(&format!(
                 "diarisation : {} tours, {} locuteurs, {:.1} s",
@@ -735,13 +736,13 @@ fn retranscribe(
         }
     };
     log::info(&format!("modèle de retranscription {} prêt en {:.1} s", recognizer.name, started.elapsed().as_secs_f64()));
-    let corrector = crate::filters::VocabularyCorrector::new(&vocabulary);
-    let out = crate::post::run(
+    let corrector = steno_audio_common::filters::VocabularyCorrector::new(&vocabulary);
+    let out = steno_audio_common::post::run(
         &items,
         &dir,
         |s| recognizer.transcribe(s),
-        |t| corrector.correct(&crate::filters::normalize_letters(t, Some(&language))),
-        crate::wav::WavClipReader::open,
+        |t| corrector.correct(&steno_audio_common::filters::normalize_letters(t, Some(&language))),
+        steno_audio_common::wav::WavClipReader::open,
     );
     log::send(&Outgoing::Retranscription { meeting_id, items: out });
 }

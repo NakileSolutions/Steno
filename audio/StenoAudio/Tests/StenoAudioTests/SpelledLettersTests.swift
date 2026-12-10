@@ -1,7 +1,7 @@
 import XCTest
 @testable import StenoAudioKit
 
-// Same cases as the Linux sidecar's tests (crates/steno-audio-linux/src/filters.rs).
+// Same cases as the Linux sidecar's tests (crates/steno-audio-common/src/filters.rs).
 final class SpelledLettersTests: XCTestCase {
     func testSpelledOutAcronymsAreJoined() {
         for (text, expected) in [

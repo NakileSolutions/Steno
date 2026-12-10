@@ -13,7 +13,7 @@ use crate::protocol::WatchedApp;
 use crate::text::fold;
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct WindowCandidate {
+pub struct WindowCandidate {
     pub title: String,
     /// Fenêtre principale de l'app (sous X11 : la première fenêtre de premier niveau du processus).
     pub is_main: bool,
@@ -22,7 +22,7 @@ pub(crate) struct WindowCandidate {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     Teams,
     Slack,
     Zoom,
@@ -50,7 +50,7 @@ const BROWSER_PREFIXES: &[&str] = &[
 ];
 const BROWSER_APP_IDS: &[&str] = &["meet", "google-meet", "googlemeet", "browser", "navigateur", "navigateurs"];
 
-pub(crate) fn kind(app: &WatchedApp) -> Kind {
+pub fn kind(app: &WatchedApp) -> Kind {
     let id = fold(&app.id);
     let prefixes: Vec<String> = app.prefixes.iter().map(|p| p.to_lowercase()).collect();
     let has = |p: &str| prefixes.iter().any(|x| x.starts_with(p));
@@ -69,7 +69,7 @@ pub(crate) fn kind(app: &WatchedApp) -> Kind {
     Kind::Other
 }
 
-pub(crate) fn pick_title(app: &WatchedApp, windows: &[WindowCandidate]) -> Option<String> {
+pub fn pick_title(app: &WatchedApp, windows: &[WindowCandidate]) -> Option<String> {
     match kind(app) {
         Kind::Teams => teams_title(windows),
         Kind::Slack => slack_huddle_title(windows),
@@ -91,7 +91,7 @@ fn contains_word(s: &str, hints: &[&str]) -> bool {
 }
 
 /// Découpe un titre sur ses séparateurs usuels (entourés d'espaces : « stand-up » reste entier).
-pub(crate) fn parts(s: &str) -> Vec<String> {
+pub fn parts(s: &str) -> Vec<String> {
     let mut t = s.to_string();
     for sep in [" | ", "|", " - ", " – ", " — ", " · "] {
         t = t.replace(sep, "\u{1F}");
@@ -100,7 +100,7 @@ pub(crate) fn parts(s: &str) -> Vec<String> {
 }
 
 /// Retire les décorations de début de titre : compteur de non-lus « (3) », puces « • ● * ».
-pub(crate) fn strip_decorations(s: &str) -> String {
+pub fn strip_decorations(s: &str) -> String {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     #[expect(clippy::expect_used, reason = "the pattern is a valid regex literal, exercised by this module's unit tests")]
     let re = RE.get_or_init(|| regex::Regex::new(r"^\s*(\(\d+\)|[•●*])\s*").expect("valid regex literal"));
@@ -187,7 +187,7 @@ const TEAMS_HINTS: &[&str] = &[
     "brief",
 ];
 
-pub(crate) fn teams_title(windows: &[WindowCandidate]) -> Option<String> {
+pub fn teams_title(windows: &[WindowCandidate]) -> Option<String> {
     let mut best: Option<(String, i32)> = None;
     for w in windows {
         let Some(cleaned) = teams_clean(&w.title) else { continue };
@@ -233,7 +233,7 @@ fn strip_teams_dash_suffix(s: &str) -> String {
 
 const SLACK_HINTS: &[&str] = &["huddle", "huddles", "appel", "call", "meeting", "reunion"];
 
-pub(crate) fn slack_huddle_title(windows: &[WindowCandidate]) -> Option<String> {
+pub fn slack_huddle_title(windows: &[WindowCandidate]) -> Option<String> {
     let mut best: Option<(String, i32)> = None;
     for w in windows {
         let ps: Vec<String> = parts(&strip_decorations(&w.title)).into_iter().filter(|p| fold(p) != "slack").collect();
@@ -274,7 +274,7 @@ fn fold_with_boundaries(raw: &str) -> (String, Vec<Option<usize>>) {
     (folded, boundaries)
 }
 
-pub(crate) fn zoom_meeting_title(windows: &[WindowCandidate]) -> Option<String> {
+pub fn zoom_meeting_title(windows: &[WindowCandidate]) -> Option<String> {
     let mut best: Option<(String, i32)> = None;
     for w in windows {
         let raw = strip_decorations(&w.title);
@@ -323,7 +323,7 @@ const BROWSER_NAMES: &[&str] = &[
     "librewolf",
 ];
 
-pub(crate) fn meet_tab_title(windows: &[WindowCandidate]) -> Option<String> {
+pub fn meet_tab_title(windows: &[WindowCandidate]) -> Option<String> {
     let mut best: Option<(String, i32)> = None;
     for w in foreground_first(windows) {
         let mut ps = parts(&strip_decorations(&w.title));
@@ -363,7 +363,7 @@ pub(crate) fn meet_tab_title(windows: &[WindowCandidate]) -> Option<String> {
 }
 
 /// Code de réunion Meet : `abc-defg-hij`.
-pub(crate) fn is_meet_code(folded: &str) -> bool {
+pub fn is_meet_code(folded: &str) -> bool {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     #[expect(clippy::expect_used, reason = "the pattern is a valid regex literal, exercised by this module's unit tests")]
     let re = RE.get_or_init(|| regex::Regex::new(r"^[a-z]{3}-[a-z]{4}-[a-z]{3}$").expect("valid regex literal"));
@@ -372,7 +372,7 @@ pub(crate) fn is_meet_code(folded: &str) -> bool {
 
 // MARK: Par défaut
 
-pub(crate) fn foreground_title(windows: &[WindowCandidate], app_names: &[&str]) -> Option<String> {
+pub fn foreground_title(windows: &[WindowCandidate], app_names: &[&str]) -> Option<String> {
     let mut generic: Vec<String> = app_names.iter().map(|n| fold(n)).collect();
     generic.extend(["".into(), "untitled".into(), "sans titre".into()]);
     let mut ordered: Vec<&WindowCandidate> = windows.iter().filter(|w| w.is_focused).collect();

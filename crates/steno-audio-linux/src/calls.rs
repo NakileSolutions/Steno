@@ -16,9 +16,10 @@ use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 
-use crate::procinfo::{self, ProcInfo};
-use crate::protocol::WatchedApp;
+use crate::procinfo;
 use crate::pulse::{AudioClient, ClientKind, Pulse};
+use steno_audio_common::calls::{self, CallActivity, ProcInfo, Transition, match_names};
+use steno_audio_common::protocol::WatchedApp;
 
 // MARK: - Relevés
 
@@ -55,111 +56,11 @@ impl CallSnapshot {
     }
 }
 
-// MARK: - Anti-rebond (pur, testé)
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Transition {
-    None,
-    Started,
-    Ended,
-}
-
-/// Début dès qu'un processus enregistre le micro, fin après `inactive_polls_to_end` relevés
-/// négatifs consécutifs.
-#[derive(Debug, Clone)]
-pub(crate) struct CallActivity {
-    pub active: bool,
-    inactive_polls: u32,
-    inactive_polls_to_end: u32,
-}
-
-impl Default for CallActivity {
-    fn default() -> Self {
-        CallActivity { active: false, inactive_polls: 0, inactive_polls_to_end: 2 }
-    }
-}
-
-impl CallActivity {
-    pub(crate) fn update(&mut self, input_active: bool) -> Transition {
-        if input_active {
-            self.inactive_polls = 0;
-            if self.active {
-                return Transition::None;
-            }
-            self.active = true;
-            return Transition::Started;
-        }
-        if !self.active {
-            return Transition::None;
-        }
-        self.inactive_polls += 1;
-        if self.inactive_polls < self.inactive_polls_to_end {
-            return Transition::None;
-        }
-        self.active = false;
-        self.inactive_polls = 0;
-        Transition::Ended
-    }
-}
-
-/// `start.apps` résolu contre la liste surveillée : les apps demandées connues, ou toutes les
-/// apps surveillées si la demande est vide ou ne désigne aucune app connue.
-pub(crate) fn resolve_capture(requested: &[String], watched: &[WatchedApp]) -> (Vec<WatchedApp>, Vec<String>) {
-    let known: Vec<WatchedApp> = requested.iter().filter_map(|id| watched.iter().find(|a| &a.id == id).cloned()).collect();
-    let unknown: Vec<String> = requested.iter().filter(|id| !watched.iter().any(|a| &a.id == *id)).cloned().collect();
-    (if known.is_empty() { watched.to_vec() } else { known }, unknown)
-}
-
-// MARK: - Attribution (pure, testée)
-
-/// App de plus long préfixe parmi des noms candidats.
-fn match_names<'a>(names: &[String], apps: &'a [WatchedApp]) -> Option<&'a WatchedApp> {
-    let mut best: Option<(&WatchedApp, usize)> = None;
-    for n in names {
-        if let Some((a, len)) = WatchedApp::best_match(n, apps)
-            && len > best.map(|b| b.1).unwrap_or(0)
-        {
-            best = Some((a, len));
-        }
-    }
-    best.map(|b| b.0)
-}
-
-/// App du processus `pid` ou de son premier ancêtre reconnu (16 niveaux au plus).
-fn owner_by_ancestry<'a>(pid: u32, procs: &HashMap<u32, ProcInfo>, apps: &'a [WatchedApp]) -> Option<&'a WatchedApp> {
-    let mut current = pid;
-    for _ in 0..16 {
-        let p = procs.get(&current)?;
-        if let Some(a) = match_names(&p.names, apps) {
-            return Some(a);
-        }
-        match p.ppid {
-            Some(pp) if pp > 1 && pp != current => current = pp,
-            _ => return None,
-        }
-    }
-    None
-}
-
 /// Rattache un flux audio à une app.
 pub(crate) fn attribute<'a>(client: &AudioClient, procs: &HashMap<u32, ProcInfo>, apps: &'a [WatchedApp]) -> Option<&'a WatchedApp> {
     let mut names: Vec<String> = client.binary.iter().cloned().collect();
     names.extend(client.app_ids.iter().cloned());
-    if let Some(a) = match_names(&names, apps) {
-        return Some(a);
-    }
-    if let Some(a) = client.pid.and_then(|pid| owner_by_ancestry(pid, procs, apps)) {
-        return Some(a);
-    }
-    // Dernier recours : le nom annoncé (« Slack », « Zoom »…). Les apps Electron annoncent souvent
-    // « Chromium » : on ne le tente qu'après l'exécutable et la descendance, et jamais pour un
-    // navigateur (un nom « Chromium » ne prouve pas que le son vient du navigateur).
-    client
-        .app_name
-        .as_ref()
-        .and_then(|n| WatchedApp::best_match(n, apps))
-        .map(|b| b.0)
-        .filter(|a| crate::titles::kind(a) != crate::titles::Kind::Browser)
+    calls::attribute(&names, client.pid, client.app_name.as_deref(), procs, apps)
 }
 
 pub(crate) fn build_snapshot(clients: &[AudioClient], procs: &HashMap<u32, ProcInfo>, apps: &[WatchedApp], self_pid: u32) -> CallSnapshot {
@@ -210,7 +111,7 @@ pub(crate) fn scan(pulse: &Pulse, apps: &[WatchedApp]) -> CallSnapshot {
         return CallSnapshot::default();
     }
     let clients = pulse.clients().unwrap_or_else(|e| {
-        crate::log::debug(&format!("flux audio illisibles : {e:#}"));
+        steno_audio_common::log::debug(&format!("flux audio illisibles : {e:#}"));
         vec![]
     });
     snapshot_of(&clients, procinfo::all, apps, std::process::id())
@@ -309,7 +210,7 @@ fn read_title<S: crate::x11::WindowSource>(
     let windows = match conn.windows(&app.pids.iter().copied().collect()) {
         Ok(w) => w,
         Err(crate::x11::ConnectionLost(e)) => {
-            crate::log::info(&format!("X11 connection lost ({e}): window titles unknown until it is reopened"));
+            steno_audio_common::log::info(&format!("X11 connection lost ({e}): window titles unknown until it is reopened"));
             *x11 = None;
             *x11_retry = std::time::Instant::now() + X11_RETRY;
             return None;
@@ -318,7 +219,7 @@ fn read_title<S: crate::x11::WindowSource>(
     if windows.is_empty() {
         return None;
     }
-    crate::titles::pick_title(&app.app, &windows)
+    steno_audio_common::titles::pick_title(&app.app, &windows)
 }
 
 fn run(pulse: Pulse, rx: Receiver<Cmd>, events: Sender<MonitorEvent>) {
@@ -339,7 +240,10 @@ fn run(pulse: Pulse, rx: Receiver<Cmd>, events: Sender<MonitorEvent>) {
                 for app in &apps {
                     if !ids.contains(app.id.as_str()) {
                         if tracking.get(&app.id).map(|t| t.activity.active).unwrap_or(false) {
-                            crate::log::info(&format!("{} n'est plus surveillé pendant un appel : fin de l'appel annoncée", app.name));
+                            steno_audio_common::log::info(&format!(
+                                "{} n'est plus surveillé pendant un appel : fin de l'appel annoncée",
+                                app.name
+                            ));
                             let _ = events.send(MonitorEvent::Call { app: app.clone(), active: false, title: None });
                         }
                         tracking.remove(&app.id);
@@ -375,15 +279,15 @@ fn run(pulse: Pulse, rx: Receiver<Cmd>, events: Sender<MonitorEvent>) {
             match t.activity.update(entry.input_active) {
                 Transition::Started => {
                     t.title = read_title(&mut x11, &mut x11_retry, crate::x11::X11::connect, entry);
-                    crate::log::info(&call_started_line(&entry.app.name, t.title.as_deref()));
+                    steno_audio_common::log::info(&calls::call_started_line(&entry.app.name, t.title.as_deref()));
                     if let Some(title) = &t.title {
-                        crate::log::debug(&format!("call {}: window title « {title} »", entry.app.name));
+                        steno_audio_common::log::debug(&format!("call {}: window title « {title} »", entry.app.name));
                     }
                     let _ = events.send(MonitorEvent::Call { app: entry.app.clone(), active: true, title: t.title.clone() });
                 }
                 Transition::Ended => {
                     t.title = None;
-                    crate::log::info(&format!("fin de l'appel {}", entry.app.name));
+                    steno_audio_common::log::info(&format!("fin de l'appel {}", entry.app.name));
                     let _ = events.send(MonitorEvent::Call { app: entry.app.clone(), active: false, title: None });
                 }
                 Transition::None => {
@@ -402,22 +306,9 @@ fn run(pulse: Pulse, rx: Receiver<Cmd>, events: Sender<MonitorEvent>) {
     }
 }
 
-/// INFO line for a call that starts: whether a window title was found, never the title itself
-/// (it is often the meeting's name; steno.log ends up in bug reports).
-fn call_started_line(app: &str, title: Option<&str>) -> String {
-    format!("call {app} detected (title: {})", if title.is_some() { "found" } else { "unknown" })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn call_started_line_has_no_title() {
-        let line = call_started_line("Slack", Some("Budget review - Robin"));
-        assert_eq!(line, "call Slack detected (title: found)");
-        assert_eq!(call_started_line("Slack", None), "call Slack detected (title: unknown)");
-    }
 
     fn client(kind: ClientKind, index: u32, pid: u32, binary: &str, name: &str) -> AudioClient {
         AudioClient {
@@ -441,11 +332,11 @@ mod tests {
     }
 
     impl crate::x11::WindowSource for FakeX11 {
-        fn windows(&self, _: &HashSet<u32>) -> Result<Vec<crate::titles::WindowCandidate>, crate::x11::ConnectionLost> {
+        fn windows(&self, _: &HashSet<u32>) -> Result<Vec<steno_audio_common::titles::WindowCandidate>, crate::x11::ConnectionLost> {
             if self.broken {
                 return Err(crate::x11::ConnectionLost("broken pipe".into()));
             }
-            Ok(vec![crate::titles::WindowCandidate { title: "Budget review".into(), is_main: true, is_focused: true }])
+            Ok(vec![steno_audio_common::titles::WindowCandidate { title: "Budget review".into(), is_main: true, is_focused: true }])
         }
     }
 
@@ -469,28 +360,6 @@ mod tests {
         let title = read_title(&mut x11, &mut retry, || Some(FakeX11 { broken: false }), &entry);
         assert_eq!(title.as_deref(), Some("Budget review"));
         assert!(x11.is_some());
-    }
-
-    #[test]
-    fn anti_rebond() {
-        let mut a = CallActivity::default();
-        assert_eq!(a.update(true), Transition::Started);
-        assert_eq!(a.update(true), Transition::None);
-        assert_eq!(a.update(false), Transition::None);
-        assert_eq!(a.update(true), Transition::None);
-        assert_eq!(a.update(false), Transition::None);
-        assert_eq!(a.update(false), Transition::Ended);
-        assert_eq!(a.update(false), Transition::None);
-    }
-
-    #[test]
-    fn selection_des_apps_captees() {
-        let w = WatchedApp::catalog();
-        let (apps, unknown) = resolve_capture(&["slack".into(), "inconnue".into()], &w);
-        assert_eq!(apps.len(), 1);
-        assert_eq!(unknown, vec!["inconnue"]);
-        assert_eq!(resolve_capture(&[], &w).0.len(), w.len());
-        assert_eq!(resolve_capture(&["x".into()], &w).0.len(), w.len());
     }
 
     #[test]

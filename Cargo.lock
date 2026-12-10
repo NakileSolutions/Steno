@@ -4714,7 +4714,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "steno-audio-linux"
+name = "steno-audio-common"
 version = "0.11.1"
 dependencies = [
  "anyhow",
@@ -4722,10 +4722,7 @@ dependencies = [
  "crossbeam-channel",
  "dirs 7.0.0",
  "jiff 1.0.3",
- "libc",
- "libpulse-binding",
  "regex",
- "rusqlite",
  "serde_json",
  "sha2 0.10.9",
  "sherpa-onnx",
@@ -4736,6 +4733,24 @@ dependencies = [
  "unicode-normalization",
  "ureq",
  "webrtc-audio-processing",
+]
+
+[[package]]
+name = "steno-audio-linux"
+version = "0.11.1"
+dependencies = [
+ "anyhow",
+ "crossbeam-channel",
+ "dirs 7.0.0",
+ "jiff 1.0.3",
+ "libc",
+ "libpulse-binding",
+ "rusqlite",
+ "serde_json",
+ "steno-audio-common",
+ "steno-protocol",
+ "tempfile",
+ "ureq",
  "x11rb 0.14.0",
 ]
 
