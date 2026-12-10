@@ -402,6 +402,14 @@ static TABLE: &[(&str, &str)] = &[
     ("aucune commande personnalisée n'est configurée", "no custom command is configured"),
     ("la commande personnalisée ne peut pas utiliser de connecteurs", "the custom command cannot use connectors"),
     ("La commande personnalisée", "The custom command"),
+    (
+        "la commande personnalisée n'est pas disponible sous Windows (elle passe par sh -c) : choisissez un autre agent dans Réglages → Agent IA",
+        "the custom command is not available on Windows (it runs through sh -c): choose another agent in Settings → AI agent",
+    ),
+    (
+        "« {} » est un script .cmd ou .bat (installé par npm) : Windows ne peut pas lui passer les arguments de Sténo sans risque ; installez la version native (.exe) de ce CLI",
+        "“{}” is a .cmd or .bat script (installed by npm): Windows cannot pass Sténo's arguments to it safely; install the native (.exe) version of this CLI",
+    ),
     // ------------------------------------------------------------ local model (local_model.rs, agents/local.rs)
     (
         "indisponible avec l'IA locale : elle ne rédige que les comptes rendus. Choisissez un agent IA dans Réglages → Agent pour poser des questions, corréler avec le code ou vérifier les actions",

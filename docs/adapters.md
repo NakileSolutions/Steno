@@ -22,6 +22,12 @@ sync when a new version is checked. Adapters without a checked version are not c
 
 ## Common principles
 
+- **Windows** (not supported yet, #946): an agent CLI is looked up as `<name>.exe` in the whole
+  `PATH` first, so a native CLI wins over the `.cmd` shim npm installs; with only a shim, Rust
+  refuses the arguments `cmd.exe` could misread and Sténo says to install the native CLI. Each
+  agent runs in a Job Object that kills it and its descendants on timeout, cancellation or at
+  the end of the run (Unix: its process group).
+
 - One **run folder per meeting** (`runs/<meeting>/` in the data folder:
   `~/Library/Application Support/Steno/` on macOS, `~/.local/share/Steno/` on Linux,
   `$STENO_HOME` when set), stable so that session resume works. The instructions
@@ -304,7 +310,8 @@ searches.
 
 ## `custom`
 
-Command template entered in Settings → AI agent, run by `sh -c`. Placeholders:
+Command template entered in Settings → AI agent, run by `sh -c`; not available on Windows (no
+`sh`: the adapter reports itself not installed and refuses to run). Placeholders:
 `{prompt_file}` (file holding instructions + prompt; otherwise they are sent on stdin),
 `{model}`, `{effort}` (the tier's reasoning level, empty otherwise), `{run_dir}`. Standard output
 is the answer. No connector.

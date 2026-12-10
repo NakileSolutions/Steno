@@ -126,8 +126,72 @@ fn kill_group(pid: Option<u32>, signal: GroupSignal) {
     }
 }
 
+/// Windows has no process groups to signal: the agent's descendants are reached through its
+/// `job::Job` instead (`AgentGroup::signal_group`).
 #[cfg(not(unix))]
 fn kill_group(_pid: Option<u32>, _signal: GroupSignal) {}
+
+/// Windows: the agent and every process it starts belong to a Job Object created for the run,
+/// which plays the part of the Unix process group. Terminating the job kills them all, and so
+/// does closing its last handle (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), so none outlives the run
+/// even when Sténo itself is killed. There is no SIGTERM for a console program without a
+/// console: the job is terminated at once, timeout and cancellation included.
+///
+/// The agent is put in the job right after it starts: a process it started in between (in the
+/// first microseconds, before Node.js or the CLI has even loaded) would escape it.
+#[cfg(windows)]
+mod job {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject,
+    };
+
+    #[derive(Debug)]
+    pub(super) struct Job(OwnedHandle);
+
+    impl Job {
+        /// A new job that kills its processes when closed, holding the process `process`.
+        #[expect(unsafe_code, reason = "Job Objects are Win32 calls that std has no API for")]
+        pub(super) fn holding(process: RawHandle) -> std::io::Result<Job> {
+            // SAFETY: null security attributes and a null name are allowed (default security, an
+            // unnamed job). The call takes no other pointer and returns a new handle, or null.
+            let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+            if raw.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            // SAFETY: `raw` is a new, valid handle that nothing else owns: `OwnedHandle` closes it
+            // once, when the job is dropped.
+            let job = Job(unsafe { OwnedHandle::from_raw_handle(raw) });
+            // SAFETY: the struct is made of integers only; all zeroes is a valid value (no limit).
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let size = u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>()).map_err(std::io::Error::other)?;
+            // SAFETY: the job handle is valid while `job` lives; `info` is a live value of the type
+            // this information class takes, and `size` is its size. Windows only reads it.
+            let set = unsafe {
+                SetInformationJobObject(job.0.as_raw_handle(), JobObjectExtendedLimitInformation, (&raw const info).cast(), size)
+            };
+            if set == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // SAFETY: the job handle is valid, and `process` is the handle of a child that is not
+            // reaped yet (its `Child` is alive in the caller), hence a valid process handle.
+            let assigned = unsafe { AssignProcessToJobObject(job.0.as_raw_handle(), process) };
+            if assigned == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(job)
+        }
+
+        /// Kills every process of the job (failure ignored: they may all be gone already).
+        #[expect(unsafe_code, reason = "Job Objects are Win32 calls that std has no API for")]
+        pub(super) fn terminate(&self) {
+            // SAFETY: the job handle is valid while `self` lives; the call takes no pointer.
+            unsafe { TerminateJobObject(self.0.as_raw_handle(), 1) };
+        }
+    }
+}
 
 /// Whether the agent `pid` has exited, without reaping it, so it keeps holding its pid and the
 /// id of its process group.
@@ -186,12 +250,42 @@ struct AgentGroup {
     /// full pipe while it shuts down.
     stdout_drain: Option<JoinHandle<()>>,
     group_killed: bool,
+    /// Windows: the job holding the agent and its descendants (`None` if it could not be made:
+    /// only the agent itself is then killed).
+    #[cfg(windows)]
+    job: Option<job::Job>,
 }
 
 impl AgentGroup {
     fn new(child: Child) -> Self {
         let pid = child.id();
-        Self { child, pid, stderr_reader: None, stdout_drain: None, group_killed: false }
+        #[cfg(windows)]
+        let job = match child.raw_handle().map(job::Job::holding) {
+            Some(Ok(job)) => Some(job),
+            Some(Err(e)) => {
+                tracing::warn!(error = %e, "agent not in a job: its descendants may outlive it");
+                None
+            }
+            None => None,
+        };
+        Self {
+            child,
+            pid,
+            stderr_reader: None,
+            stdout_drain: None,
+            group_killed: false,
+            #[cfg(windows)]
+            job,
+        }
+    }
+
+    /// Signals the agent's process group (Unix) or terminates its job (Windows).
+    fn signal_group(&self, signal: GroupSignal) {
+        kill_group(self.pid, signal);
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            job.terminate();
+        }
     }
 
     fn drain_stdout(&mut self, mut stdout: impl AsyncBufRead + Unpin + Send + 'static) {
@@ -204,7 +298,7 @@ impl AgentGroup {
 
     fn signal(&self, signal: GroupSignal) {
         if !self.group_killed {
-            kill_group(self.pid, signal);
+            self.signal_group(signal);
         }
     }
 
@@ -249,7 +343,7 @@ impl AgentGroup {
         if self.group_killed {
             return;
         }
-        kill_group(self.pid, GroupSignal::Kill);
+        self.signal_group(GroupSignal::Kill);
         self.group_killed = true;
         if let Err(e) = self.child.start_kill() {
             tracing::debug!(error = %e, "agent already reaped before SIGKILL");
@@ -330,6 +424,26 @@ fn tail_text(bytes: &[u8], max_bytes: usize, max_chars: usize) -> String {
     s.chars().skip(n.saturating_sub(max_chars)).collect()
 }
 
+/// Why `program` could not start. On Windows, a `.cmd` or `.bat` program (the shims npm
+/// installs) runs through `cmd.exe`, and Rust refuses an argument that `cmd.exe` could misread
+/// (`InvalidInput`) rather than risk it: say so, and that the native `.exe` avoids it
+/// (`paths::resolve_program` already prefers it when both are installed). Prompts always go
+/// through stdin, never as such an argument.
+fn spawn_error(program: &std::ffi::OsStr, e: std::io::Error) -> anyhow::Error {
+    if cfg!(windows) && e.kind() == std::io::ErrorKind::InvalidInput && is_batch_script(std::path::Path::new(program)) {
+        let name = std::path::Path::new(program).file_name().unwrap_or(program).to_string_lossy().into_owned();
+        return anyhow::Error::new(e).context(format!(
+            "« {name} » est un script .cmd ou .bat (installé par npm) : Windows ne peut pas lui passer les arguments de Sténo sans risque ; installez la version native (.exe) de ce CLI"
+        ));
+    }
+    anyhow::Error::new(e).context("impossible de lancer l'agent")
+}
+
+/// A `.cmd` or `.bat` file, which Windows runs through `cmd.exe`.
+fn is_batch_script(program: &std::path::Path) -> bool {
+    program.extension().and_then(|x| x.to_str()).is_some_and(|x| x.eq_ignore_ascii_case("cmd") || x.eq_ignore_ascii_case("bat"))
+}
+
 /// Runs the command, writes `stdin_data` to it and calls `on_line` for each stdout line.
 ///
 /// Both pipes are drained until the end so the agent never blocks on a full pipe, but memory is
@@ -340,6 +454,7 @@ fn tail_text(bytes: &[u8], max_bytes: usize, max_chars: usize) -> String {
 /// left of its process group is SIGKILLed, so none of its descendants outlives the run. On
 /// timeout or cancellation the group gets SIGTERM first, and up to `KILL_GRACE` for the agent
 /// to exit and for its stderr to close. Dropping the returned future SIGKILLs the group too.
+/// On Windows the group is the agent's Job Object (module `job`), terminated at once instead.
 pub(crate) async fn run_streaming(
     cmd: Command,
     stdin_data: Option<String>,
@@ -365,7 +480,11 @@ async fn run_with_stream_limit(
         .kill_on_drop(true);
     #[cfg(unix)]
     cmd.process_group(0);
-    let mut agent = AgentGroup::new(cmd.spawn().context("impossible de lancer l'agent")?);
+    let child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) => return Err(spawn_error(cmd.as_std().get_program(), e)),
+    };
+    let mut agent = AgentGroup::new(child);
     if let Some(data) = stdin_data
         && let Some(mut stdin) = agent.child.stdin.take()
     {
@@ -646,6 +765,55 @@ mod tests {
         let mut cmd = Command::new("sh");
         cmd.arg("-c").arg(script);
         cmd
+    }
+
+    #[test]
+    fn a_refused_cmd_shim_says_to_install_the_native_cli() {
+        for shim in [r"C:\Users\ines\AppData\Roaming\npm\made-up.cmd", "made-up.BAT"] {
+            assert!(is_batch_script(std::path::Path::new(shim)), "{shim}");
+        }
+        for program in ["made-up.exe", "made-up", "/usr/bin/made-up", "made-up.cmd.exe"] {
+            assert!(!is_batch_script(std::path::Path::new(program)), "{program}");
+        }
+        let refused = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "batch file arguments are invalid");
+        let e = format!("{:#}", spawn_error(std::ffi::OsStr::new(r"C:\npm\made-up.cmd"), refused()));
+        if cfg!(windows) {
+            assert!(e.starts_with("« made-up.cmd » est un script .cmd ou .bat"), "{e}");
+            assert!(crate::i18n_messages::localize("en", &e).starts_with("“made-up.cmd” is a .cmd or .bat script"), "{e}");
+        } else {
+            assert!(e.starts_with("impossible de lancer l'agent"), "{e}");
+        }
+        let missing = format!("{:#}", spawn_error(std::ffi::OsStr::new("made-up.cmd"), std::io::ErrorKind::NotFound.into()));
+        assert!(missing.starts_with("impossible de lancer l'agent"), "{missing}");
+    }
+
+    /// Windows: a fake agent (PowerShell) starts a grandchild, prints `ready` and waits; on
+    /// timeout its job is terminated, the grandchild with it.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_timeout_kills_the_agent_s_descendants() {
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("grandchild.pid");
+        let script = format!(
+            "$p = Start-Process -FilePath ping.exe -ArgumentList '-n','120','127.0.0.1' -NoNewWindow -PassThru; \
+             Set-Content -LiteralPath '{}' -Value $p.Id; Write-Output ready; Start-Sleep -Seconds 120",
+            pidfile.display()
+        );
+        let mut cmd = Command::new("powershell.exe");
+        cmd.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", &script]);
+        let mut seen = vec![];
+        let started = std::time::Instant::now();
+        let o =
+            run_streaming(cmd, None, Duration::from_secs(20), CancellationToken::new(), |l| seen.push(l.trim().to_string())).await.unwrap();
+        assert!(o.timed_out);
+        assert!(seen.iter().any(|l| l == "ready"), "the grandchild started before the timeout: {seen:?}");
+        assert!(started.elapsed() < Duration::from_secs(20) + KILL_GRACE + STDERR_DRAIN, "{:?}", started.elapsed());
+        let pid = std::fs::read_to_string(&pidfile).unwrap().trim().to_string();
+        let t = std::time::Instant::now();
+        while !crate::db::process_gone(&pid) {
+            assert!(t.elapsed() < Duration::from_secs(10), "grandchild {pid} outlived the agent's job");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     #[cfg(unix)]

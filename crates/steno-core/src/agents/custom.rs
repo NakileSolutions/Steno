@@ -199,6 +199,10 @@ fn program(template: &str) -> Option<String> {
     None
 }
 
+/// Why the custom command is off on Windows: it runs through `sh -c`, which Windows does not
+/// have, and Sténo cannot check what the command it starts may do there (`docs/spikes.md`, S6).
+const UNAVAILABLE_ON_WINDOWS: &str = "la commande personnalisée n'est pas disponible sous Windows (elle passe par sh -c) : choisissez un autre agent dans Réglages → Agent IA";
+
 /// `sh -c <line>` command started in the run folder, with the whole environment: the user
 /// wrote the command, which may call a tool that reads its own API key. The placeholders'
 /// values are added to it.
@@ -220,6 +224,9 @@ impl AgentAdapter for Custom {
         Support::Generic
     }
     async fn detect(&self) -> Detection {
+        if cfg!(windows) {
+            return Detection { installed: false, error: Some(UNAVAILABLE_ON_WINDOWS.into()), ..Default::default() };
+        }
         if self.template.is_empty() {
             return Detection { installed: false, error: Some("aucune commande saisie".into()), ..Default::default() };
         }
@@ -256,6 +263,9 @@ impl AgentAdapter for Custom {
         Ok(())
     }
     async fn run(&self, req: RunRequest, _events: mpsc::Sender<AgentEvent>, cancel: CancellationToken) -> Result<RunResult> {
+        if cfg!(windows) {
+            anyhow::bail!(UNAVAILABLE_ON_WINDOWS);
+        }
         if self.template.is_empty() {
             anyhow::bail!("aucune commande personnalisée n'est configurée");
         }
@@ -351,6 +361,17 @@ mod tests {
         }
     }
 
+    /// Windows has no `sh`: the custom command is reported unavailable, in both languages.
+    #[tokio::test]
+    async fn the_custom_command_is_off_on_windows_only() {
+        let det = Custom::new("sh -c true").detect().await;
+        assert_eq!(det.installed, !cfg!(windows), "{det:?}");
+        assert_eq!(det.error.as_deref() == Some(UNAVAILABLE_ON_WINDOWS), cfg!(windows), "{det:?}");
+        let en = crate::i18n_messages::localize("en", UNAVAILABLE_ON_WINDOWS);
+        assert!(en.starts_with("the custom command is not available on Windows"), "{en}");
+    }
+
+    #[cfg(unix)]
     #[tokio::test]
     async fn program_after_assignments_and_quotes_is_detected() {
         let d = tempfile::tempdir().unwrap();

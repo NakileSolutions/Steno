@@ -327,7 +327,25 @@ pub(crate) fn async_command(program: impl AsRef<OsStr>) -> tokio::process::Comma
 }
 
 fn resolve_in(bin: impl AsRef<OsStr>, path: &OsStr) -> Result<PathBuf, which::Error> {
+    resolve_preferring(bin.as_ref(), path, std::env::consts::EXE_SUFFIX)
+}
+
+/// Looks `bin` up in `path`, a bare name first as `<bin><native>` in every directory of `path`.
+///
+/// On Windows (`native` = `.exe`), npm installs each CLI as a `.cmd` shim, which Windows runs
+/// through `cmd.exe`: Rust then refuses the arguments it cannot quote safely for it, and the
+/// shim adds a `cmd.exe` between Sténo and the agent. When the same CLI also has a native
+/// `.exe` (Claude Code's installer, WinGet, Scoop), that one wins even when the shim's folder
+/// comes first in the `PATH`. Elsewhere `native` is empty and this is a plain lookup.
+fn resolve_preferring(bin: &OsStr, path: &OsStr, native: &str) -> Result<PathBuf, which::Error> {
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir());
+    if !native.is_empty() && Path::new(bin).components().count() == 1 {
+        let mut name = bin.to_os_string();
+        name.push(native);
+        if let Ok(found) = which::which_in(&name, Some(path), &cwd) {
+            return Ok(found);
+        }
+    }
     which::which_in(bin, Some(path), cwd)
 }
 
@@ -974,5 +992,30 @@ mod tests {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(String::from_utf8_lossy(&out.stdout), "interpreted steno-test-tool\n");
         assert_eq!(std::env::var_os("PATH"), before, "the process environment is never written");
+    }
+
+    /// Windows' `.exe` over an npm `.cmd` shim, played on Unix with a made-up suffix: the native
+    /// program wins even in a later directory, the shim is the fallback, and a path is taken as
+    /// it is.
+    #[cfg(unix)]
+    #[test]
+    fn a_native_program_wins_over_a_shim_earlier_in_the_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let (shims, native) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let program = |dir: &Path, name: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+        let shim = program(shims.path(), "made-up-agent");
+        let exe = program(native.path(), "made-up-agent.native");
+        let path = std::env::join_paths([shims.path(), native.path()]).unwrap();
+        let find = |bin: &str, suffix: &str| resolve_preferring(OsStr::new(bin), &path, suffix).unwrap();
+        assert_eq!(find("made-up-agent", ".native"), exe);
+        assert_eq!(find("made-up-agent", ""), shim);
+        std::fs::remove_file(&exe).unwrap();
+        assert_eq!(find("made-up-agent", ".native"), shim);
+        assert_eq!(find(shim.to_str().unwrap(), ".native"), shim);
     }
 }
