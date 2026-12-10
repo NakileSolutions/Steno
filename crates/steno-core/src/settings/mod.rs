@@ -144,6 +144,11 @@ pub struct PrivacySettings {
     pub audio_retention_days: u32,
     pub transcript_retention_days: Option<u32>,
     pub auto_export_dir: Option<String>,
+    /// Automatic export in the note-vault format (Obsidian and similar, #942): readable file
+    /// names with the meeting's short id, a YAML header, actions as tasks. Off: `<id>.md`.
+    pub auto_export_vault: bool,
+    /// Note-vault format: `[[wikilinks]]` to the project and the participants.
+    pub auto_export_wikilinks: bool,
     pub excluded_titles: Vec<String>,
     /// Au début de l'écoute, rappeler de prévenir les participants (RGPD).
     pub consent_reminder: bool,
@@ -165,6 +170,8 @@ impl Default for PrivacySettings {
             audio_retention_days: 0,
             transcript_retention_days: None,
             auto_export_dir: None,
+            auto_export_vault: false,
+            auto_export_wikilinks: true,
             excluded_titles: vec![],
             consent_reminder: true,
             consent_message: DEFAULT_CONSENT_MESSAGE.into(),

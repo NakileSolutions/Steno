@@ -802,6 +802,8 @@
       "privacy": {
         "audio_retention_days": 0,
         "auto_export_dir": "/srv/nova/exports",
+        "auto_export_vault": false,
+        "auto_export_wikilinks": true,
         "confidential_local_summary": true,
         "consent_message": "Pour information : j'utilise Sténo pour transcrire cette réunion et en préparer un compte rendu. La transcription reste sur mon ordinateur ; un assistant IA s'en sert pour rédiger le compte rendu. Dites-le-moi si vous préférez que je ne transcrive pas.",
         "consent_reminder": true,
@@ -2459,6 +2461,8 @@
       "privacy": {
         "audio_retention_days": 0,
         "auto_export_dir": "/srv/nova/exports",
+        "auto_export_vault": false,
+        "auto_export_wikilinks": true,
         "confidential_local_summary": true,
         "consent_message": "Pour information : j'utilise Sténo pour transcrire cette réunion et en préparer un compte rendu. La transcription reste sur mon ordinateur ; un assistant IA s'en sert pour rédiger le compte rendu. Dites-le-moi si vous préférez que je ne transcrive pas.",
         "consent_reminder": true,
@@ -2626,6 +2630,8 @@
       "privacy": {
         "audio_retention_days": 0,
         "auto_export_dir": null,
+        "auto_export_vault": false,
+        "auto_export_wikilinks": true,
         "confidential_local_summary": true,
         "consent_message": "Pour information : j'utilise Sténo pour transcrire cette réunion et en préparer un compte rendu. La transcription reste sur mon ordinateur ; un assistant IA s'en sert pour rédiger le compte rendu. Dites-le-moi si vous préférez que je ne transcrive pas.",
         "consent_reminder": true,

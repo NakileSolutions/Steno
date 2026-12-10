@@ -596,6 +596,15 @@ consentement sont partagés quand le fichier les contient. Toutes les règles :
   par réunion résumée, `<dossier>/<id de la réunion>.md`. Une réunion rendue confidentielle
   (directement ou par son projet) ou supprimée perd ce fichier ; les autres fichiers du dossier ne
   sont jamais touchés.
+  **Format coffre de notes** (Obsidian et équivalents, désactivé par défaut, au même endroit) : des
+  noms lisibles qui gardent un identifiant court, `2026-12-04 Comité hebdo [a1b2c3].md` ; un en-tête
+  YAML (`date`, `project`, `participants`, `tags`, `duration` en minutes, `steno_id`) ; des liens
+  `[[…]]` facultatifs vers le projet et les participants ; les actions en cases à cocher
+  (`- [ ] qui: quoi (échéance)`, `- [x]` une fois faites) ; une décision qui en remplace une
+  précédente le dit. Renommer une réunion ou son projet réécrit le fichier sous son nouveau nom ;
+  une réunion confidentielle ou supprimée perd son fichier, retrouvé par l'identifiant court de
+  son nom (jamais un fichier dont l'en-tête désigne une autre réunion). Changer de format réécrit
+  les fichiers déjà écrits. Les titres de section suivent la langue de l'interface.
 - **Les apartés** (raccourci maintenu) sont exclus du compte rendu, de l'export, de la
   recherche, de `steno mcp` et des notifications.
 - **L'agent ne fait que lire** et ne reçoit pas les clés d'API de l'environnement qui le

@@ -27,6 +27,16 @@ pub(crate) struct CarriedDecision {
     pub meeting_start: String,
 }
 
+/// Decision of an earlier meeting that a meeting replaced (the automatic export says so).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReplacedEarlier {
+    pub text: String,
+    /// Text of the decision that replaced it.
+    pub by: String,
+    pub meeting_title: Option<String>,
+    pub meeting_started_at: String,
+}
+
 /// Earlier action restated with a due date. The row keeps its place; the date given again replaces
 /// the old one, only while the action is still the one that was sent (`text`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -399,6 +409,27 @@ impl Db {
                     replaced_in: r.get(4)?,
                     replaced_by: r.get::<_, Option<String>>(4)?.and(r.get(5)?),
                     meeting_title: None,
+                })
+            })?;
+            rows.collect()
+        })
+    }
+
+    /// Decisions of other meetings that `meeting_id` replaced, oldest first; never one of a
+    /// confidential meeting.
+    pub(crate) fn decisions_replaced_in(&self, meeting_id: &str) -> Result<Vec<ReplacedEarlier>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT d.text, d.replaced_by, m.title, m.started_at FROM decisions d JOIN meetings m ON m.id = d.meeting_id \
+                 WHERE d.replaced_in = ?1 AND m.id <> ?1 AND m.confidential = 0 AND COALESCE(d.text, '') <> '' \
+                 ORDER BY unixepoch(m.started_at), d.id",
+            )?;
+            let rows = st.query_map([meeting_id], |r| {
+                Ok(ReplacedEarlier {
+                    text: r.get(0)?,
+                    by: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    meeting_title: r.get(2)?,
+                    meeting_started_at: r.get(3)?,
                 })
             })?;
             rows.collect()

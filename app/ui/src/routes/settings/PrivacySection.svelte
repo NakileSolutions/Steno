@@ -76,6 +76,13 @@
       <button class="btn sm" onclick={pickExport}><Icon name="folder" size={13} />{t('Choisir…')}</button>
       {#if settings.privacy.auto_export_dir}<button class="btn sm ghost" onclick={() => (settings.privacy.auto_export_dir = null)}>{t('Désactiver')}</button>{/if}
     </div>
+    {#if settings.privacy.auto_export_dir}
+      <label class="check toggle"><span>{t('Format coffre de notes (Obsidian…)')}</span><input class="switch" type="checkbox" role="switch" bind:checked={settings.privacy.auto_export_vault} /></label>
+      <p class="small faint">{t('Noms de fichiers lisibles avec la date et le titre, en-tête YAML (date, projet, participants, durée), actions en cases à cocher. Les fichiers déjà écrits sont réécrits dans le nouveau format.')}</p>
+      {#if settings.privacy.auto_export_vault}
+        <label class="check toggle"><span>{t('Liens [[…]] vers le projet et les participants')}</span><input class="switch" type="checkbox" role="switch" bind:checked={settings.privacy.auto_export_wikilinks} /></label>
+      {/if}
+    {/if}
 </SettingsRow>
 <SettingsRow label={t('Prévenir les participants')} hint={t('Le RGPD impose d’informer les personnes transcrites. Le message se copie depuis la vue En direct, pour le coller dans le chat de l’appel.')} for="consent-msg">
     <label class="check toggle"><span>{t('Le rappeler au début de chaque écoute')}</span><input class="switch" type="checkbox" role="switch" bind:checked={settings.privacy.consent_reminder} /></label>

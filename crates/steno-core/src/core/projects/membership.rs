@@ -17,6 +17,8 @@ impl Core {
         }
         self.meeting_context_changed(meeting_id)?;
         self.sync_live_project(&[meeting_id.to_string()], project_id);
+        // Its note-vault file names the project.
+        self.inner.refresh_auto_exports(&[meeting_id.to_string()]);
         self.inner.emit(CoreEvent::MeetingsChanged);
         // Attached while listening: the same reminder as when listening starts in the project.
         if let Some(pid) = project_id
@@ -55,6 +57,9 @@ impl Core {
         self.inner.settle(&withdrawn);
         self.sync_live_project(&ids, Some(into));
         self.project_touched(into)?;
+        // The note-vault files of the moved meetings name `into` now (settle above already
+        // removed those that became confidential).
+        self.inner.refresh_auto_exports(&ids);
         self.inner.emit(CoreEvent::MeetingsChanged);
         self.project_detail(into)
     }

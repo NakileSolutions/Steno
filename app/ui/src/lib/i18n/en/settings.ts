@@ -169,6 +169,10 @@ const en: Record<string, string> = {
   'Supprimer après': 'Delete after',
   'Export automatique': 'Automatic export',
   'Un fichier markdown par réunion terminée.': 'One Markdown file per finished meeting.',
+  'Format coffre de notes (Obsidian…)': 'Note vault format (Obsidian…)',
+  'Noms de fichiers lisibles avec la date et le titre, en-tête YAML (date, projet, participants, durée), actions en cases à cocher. Les fichiers déjà écrits sont réécrits dans le nouveau format.':
+    'Readable file names with the date and title, a YAML header (date, project, participants, duration), actions as checkboxes. Files already written are rewritten in the new format.',
+  'Liens [[…]] vers le projet et les participants': '[[…]] links to the project and the participants',
   'Désactivé': 'Off',
   'Choisir…': 'Choose…',
   'Désactiver': 'Turn off',

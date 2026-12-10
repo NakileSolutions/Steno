@@ -725,7 +725,10 @@ Structure (default values):
   },
   "correlation": { "mode": "on_demand", "budget": 30, "exclude_words": ["1:1", "RH", "entretien", "perso"] },
   "privacy": { "audio_retention_days": 0, "transcript_retention_days": null,
-               "auto_export_dir": null, "excluded_titles": [],
+               "auto_export_dir": null,
+               "auto_export_vault": false,    // note-vault format (Obsidian…) of the automatic export
+               "auto_export_wikilinks": true, // note-vault format: [[wikilinks]] to the project and participants
+               "excluded_titles": [],
                "confidential_local_summary": true,
                "consent_reminder": true,   // when listening starts, remind to tell the participants
                "consent_message": "Pour information : j'utilise Sténo pour transcrire cette réunion et en préparer un compte rendu. La transcription reste sur mon ordinateur ; un assistant IA s'en sert pour rédiger le compte rendu. Dites-le-moi si vous préférez que je ne transcrive pas." },  // to paste in the call's chat; empty = this default
@@ -844,13 +847,38 @@ Structure (default values):
   running then removes the file it wrote, and a summary that ends just after the switch queues
   neither its export nor its correlation. `set_confidential(id, false)` on a meeting that was
   confidential and has a summary queues the export again.
+- `privacy.auto_export_vault` (default `false`): the automatic export writes, instead of
+  `<meeting id>.md`, a note-vault file (Obsidian and similar) named
+  `<YYYY-MM-DD> <title> [<short id>].md`, where the short id is the first 6 hexadecimal digits of
+  the SHA-256 of the meeting id; the title is cleaned so the name is safe everywhere (no `/ \ : *
+  ? " < > | [ ] # ^` or control character, spaces collapsed, no leading or trailing dot or space, at
+  most 120 bytes, never a Windows reserved name). When that name holds another meeting's file
+  (or a folder), ` (2)`, ` (3)`… goes before the short id. The file starts with a YAML header:
+  `date` (`YYYY-MM-DD`), `project` (if any), `participants` (people who spoke outside the asides:
+  the names given to speakers, `profile.name` for « Moi »; the named speakers when the
+  transcript is gone), `tags` (`steno` and the project's slug), `duration` (minutes, when the end
+  is known) and `steno_id` (the meeting id). Actions are tasks, `- [ ] who: what (due)`, `- [x]`
+  once done, in place of the summary's own Actions list; decisions say the earlier decision they
+  replace, or that a later meeting replaced them (never quoting a confidential meeting). Headings
+  and labels follow the interface language. With `privacy.auto_export_wikilinks` (default
+  `true`), the project and the people are `[[wikilinks]]`.
+  A note-vault file belongs to a meeting when its name ends with ` [<short id>].md`, it is a
+  regular file and its header's `steno_id` does not name another meeting (a header edited away
+  still counts). Confidentiality and deletion remove every such file of the meeting, plus
+  `<meeting id>.md`; writing one format removes the meeting's file in the other, and its file
+  under an earlier name. Renaming the meeting (`rename_meeting`), renaming its project
+  (`update_project`), moving it to another project (`set_meeting_project`, `merge_projects`) or
+  detaching it (`delete_project` without its meetings) queues its export again, so the file is
+  rewritten under its new name. Switching `auto_export_vault` or `auto_export_wikilinks` (same
+  folder) queues the export of every summarized, non-confidential meeting in the new format.
 - TOML import/export: same sections, **without** `profile.name`, `privacy.auto_export_dir`,
   or repositories (no path, no personal data).
   The fields that belong to the user or to their computer are left out of the export and
   ignored on import (an older export that still has them never overwrites the importer's own
   values): `profile.name`, `profile.role`, `profile.theme`, `profile.color_theme`, `profile.app_icon`, `profile.launch_at_login`, `profile.slash_search`, `audio.input_device`,
   `audio.input_device_name`, `audio.shortcuts`, `audio.island`, `voice.feedback_device`,
-  `privacy.auto_export_dir`, `privacy.confidential_local_summary`, `agent.custom_command`,
+  `privacy.auto_export_dir`, `privacy.auto_export_vault`, `privacy.auto_export_wikilinks`,
+  `privacy.confidential_local_summary`, `agent.custom_command`,
   `agent.quota_backup` and `agent.local_model` (`PERSONAL_FIELDS` in
   `settings/team.rs`). Every other field is exported, `profile.team`, `profile.jira_key_pattern`,
   `profile.language` and `privacy.consent_message` included: a team shares its interface language

@@ -23,6 +23,7 @@ static TABLE: &[(&str, &str)] = &[
         "the database {} was written by a newer version of Sténo (schema version {}, this version knows up to {}): your data is unchanged; install the newer version again to use it",
     ),
     ("agent inconnu : {}", "unknown agent: {}"),
+    ("aucun nom de fichier libre pour l'export automatique de la réunion {}", "no free file name for the automatic export of meeting {}"),
     ("réunion confidentielle : aucun appel IA", "confidential meeting: no AI calls"),
     ("la session de l'agent a expiré ; relancez la demande", "the agent session has expired; send the request again"),
     ("aucune nouvelle version à installer", "no new version to install"),

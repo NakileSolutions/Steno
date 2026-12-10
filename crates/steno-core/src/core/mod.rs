@@ -127,12 +127,52 @@ impl Inner {
         self.settings.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// Removes the automatic exports (`<auto_export_dir>/<id>.md`) of meetings made confidential
-    /// or deleted, when an export folder is set.
+    /// Removes the automatic exports (`<auto_export_dir>/<id>.md`, or the note-vault files) of
+    /// meetings made confidential or deleted, when an export folder is set.
     pub(crate) fn remove_auto_exports<'a>(&self, ids: impl IntoIterator<Item = &'a String>) {
         let Some(dir) = self.settings().privacy.auto_export_dir.filter(|d| !d.trim().is_empty()) else { return };
         for id in ids {
             crate::export::remove_auto_export(std::path::Path::new(&dir), id);
+        }
+    }
+
+    /// Queues the automatic export again of meetings whose note-vault file shows what just changed
+    /// (title, project): the file is rewritten under its new name and the old one removed, so a
+    /// rename leaves no orphan file. Only in the note-vault format (the plain file's name and
+    /// content do not change), and only for meetings with a summary that are not confidential.
+    pub(crate) fn refresh_auto_exports(&self, ids: &[String]) {
+        if !self.settings().privacy.auto_export_vault {
+            return;
+        }
+        self.queue_auto_exports(ids);
+    }
+
+    /// Queues the automatic export of the meetings with a summary, not confidential, when an
+    /// export folder is set and none is pending for them. Failures are logged: what asked for it
+    /// is done.
+    pub(crate) fn queue_auto_exports(&self, ids: &[String]) {
+        if !self.settings().privacy.auto_export_dir.is_some_and(|d| !d.trim().is_empty()) {
+            return;
+        }
+        let queue = |id: &str| -> Result<bool> {
+            if !self.db.get_meeting(id)?.is_some_and(|m| !m.confidential)
+                || self.db.get_report(id)?.is_none()
+                || self.db.has_job(JobKind::Export, id, &["pending"])?
+            {
+                return Ok(false);
+            }
+            self.db.enqueue_job(JobKind::Export, Some(id), &serde_json::json!({}))?;
+            Ok(true)
+        };
+        let mut queued = false;
+        for id in ids {
+            match queue(id) {
+                Ok(q) => queued |= q,
+                Err(e) => tracing::warn!("automatic export of meeting {id} not queued: {e:#}"),
+            }
+        }
+        if queued {
+            self.jobs_notify.notify_one();
         }
     }
 
@@ -512,11 +552,22 @@ impl Core {
 
     pub fn save_settings(&self, s: Settings) -> Result<Settings> {
         let s = s.validated()?;
+        let before = self.settings().privacy;
         s.save(&self.inner.db)?;
         let rev = uuid::Uuid::new_v4().to_string();
         self.inner.db.set_runtime(SETTINGS_REV, &rev)?;
         *self.inner.settings_rev.lock().unwrap_or_else(|e| e.into_inner()) = Some(rev);
         self.inner.apply_settings(s.clone());
+        // Export format changed: the files already written are rewritten in the new one (and the
+        // old ones removed).
+        if (before.auto_export_vault, before.auto_export_wikilinks) != (s.privacy.auto_export_vault, s.privacy.auto_export_wikilinks)
+            && before.auto_export_dir == s.privacy.auto_export_dir
+        {
+            match self.inner.db.exportable_meeting_ids() {
+                Ok(ids) => self.inner.queue_auto_exports(&ids),
+                Err(e) => tracing::warn!("automatic exports not rewritten in the new format: {e:#}"),
+            }
+        }
         Ok(s)
     }
 

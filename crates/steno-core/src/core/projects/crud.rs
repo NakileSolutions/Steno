@@ -54,7 +54,7 @@ impl Core {
         template: Option<&str>,
         language: Option<&str>,
     ) -> Result<ProjectDetail> {
-        self.project(id)?;
+        let old_name = self.project(id)?.name;
         let name = clean_name(name)?;
         let template = template.map(str::trim).filter(|t| !t.is_empty());
         if let Some(t) = template {
@@ -69,6 +69,10 @@ impl Core {
         let context = context.into().map(|c| crate::context::cap(c.trim(), crate::context::MAX_CONTEXT_CHARS).0);
         self.inner.db.update_project(id, &name, context.as_deref(), template, language)?;
         self.project_touched(id)?;
+        // The note-vault files of its meetings name the project.
+        if old_name != name {
+            self.inner.refresh_auto_exports(&self.inner.db.project_meeting_ids(id)?);
+        }
         self.inner.emit(CoreEvent::MeetingsChanged);
         self.project_detail(id)
     }
@@ -104,6 +108,8 @@ impl Core {
             for m in &ids {
                 self.meeting_context_changed(m)?;
             }
+            // Their note-vault files no longer name it.
+            self.inner.refresh_auto_exports(&ids);
         }
         self.sync_live_project(&ids, None);
         Ok(ids.len())

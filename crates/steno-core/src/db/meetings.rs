@@ -215,6 +215,17 @@ impl Db {
 
     /// Gives the meeting the title the user typed. An empty title is refused: it would stop the
     /// automatic titles (`title_source = 'user'`).
+    /// Meetings the automatic export may write: with a summary, not confidential.
+    pub(crate) fn exportable_meeting_ids(&self) -> Result<Vec<String>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT m.id FROM meetings m JOIN reports r ON r.meeting_id = m.id WHERE m.confidential = 0 ORDER BY unixepoch(m.started_at)",
+            )?;
+            let rows = st.query_map([], |r| r.get(0))?;
+            rows.collect()
+        })
+    }
+
     pub(crate) fn rename_meeting(&self, id: &str, title: &str) -> Result<()> {
         if title.trim().is_empty() {
             anyhow::bail!("le titre est vide");

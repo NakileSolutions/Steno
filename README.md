@@ -552,6 +552,14 @@ The interface language and the consent message are shared when the file has them
 - **Automatic export** (Settings → Privacy, off by default): one Markdown file per summarized
   meeting, `<folder>/<meeting id>.md`. A meeting made confidential (directly or through its
   project) or deleted loses that file; other files in the folder are never touched.
+  **Note vault format** (Obsidian and similar, off by default, in the same place): readable names
+  that keep a short id, `2026-12-04 Weekly committee [a1b2c3].md`; a YAML header (`date`,
+  `project`, `participants`, `tags`, `duration` in minutes, `steno_id`); optional `[[wikilinks]]`
+  to the project and the participants; actions as tasks (`- [ ] who: what (due)`, `- [x]` once
+  done); a decision that replaces an earlier one says so. Renaming a meeting or its project
+  rewrites the file under its new name; a confidential or deleted meeting loses its file, found by
+  the short id in its name (never a file whose header names another meeting). Switching the
+  format rewrites the files already written. Headings follow the interface language.
 - **Asides** (held shortcut) are excluded from the summary, the export, search, `steno mcp` and
   notifications.
 - **The agent only reads** and does not receive the environment's API keys that would switch it

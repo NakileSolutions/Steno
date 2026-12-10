@@ -71,6 +71,8 @@ impl Core {
         self.inner.db.rename_meeting(id, title.trim())?;
         self.inner.emit(CoreEvent::MeetingsChanged);
         self.inner.confidential_if_excluded(id, title)?;
+        // The note-vault file is named after the title.
+        self.inner.refresh_auto_exports(&[id.to_string()]);
         Ok(())
     }
 

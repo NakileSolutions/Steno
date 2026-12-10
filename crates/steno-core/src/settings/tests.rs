@@ -115,6 +115,8 @@ fn with_personal_values() -> Settings {
     s.audio.input_device_name = Some("Casque de Robin".into());
     s.audio.shortcuts.toggle = "Ctrl+Shift+F9".into();
     s.privacy.auto_export_dir = Some("/home/robin/notes".into());
+    s.privacy.auto_export_vault = true;
+    s.privacy.auto_export_wikilinks = false;
     s.profile.name = "Robin Exemple".into();
     s.profile.role = "Lead dev, équipe Orion".into();
     s.profile.theme = "dark".into();

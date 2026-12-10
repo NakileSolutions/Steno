@@ -1135,10 +1135,12 @@ fn queue_report(inner: &Inner, mid: &str) -> Result<()> {
 
 fn run_export(inner: &Inner, job: &Job) -> Result<()> {
     let mid = job.meeting_id.clone().context("réunion manquante")?;
-    let Some(dir) = inner.settings().privacy.auto_export_dir.filter(|d| !d.trim().is_empty()) else {
+    let settings = inner.settings();
+    let Some(dir) = settings.privacy.auto_export_dir.as_deref().filter(|d| !d.trim().is_empty()) else {
         return Ok(());
     };
-    crate::export::auto_export(&inner.db, &mid, std::path::Path::new(&dir), inner.lang())?;
+    let style = crate::export::AutoExportStyle::from_settings(&settings);
+    crate::export::auto_export_as(&inner.db, &mid, std::path::Path::new(dir), inner.lang(), &style)?;
     Ok(())
 }
 

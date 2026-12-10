@@ -515,6 +515,8 @@ export function defaultSettings(): Settings {
       audio_retention_days: 0,
       transcript_retention_days: null,
       auto_export_dir: null,
+      auto_export_vault: false,
+      auto_export_wikilinks: true,
       excluded_titles: [],
       consent_reminder: true,
       consent_message: DEFAULT_CONSENT_MESSAGE,

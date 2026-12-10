@@ -651,6 +651,8 @@ export function createMockBackend(): Backend {
     const copy = clone(s) as unknown as Record<string, Record<string, unknown>>;
     delete copy.profile.name;
     delete copy.privacy.auto_export_dir;
+    delete copy.privacy.auto_export_vault;
+    delete copy.privacy.auto_export_wikilinks;
     walk(copy, '');
     return out.join('\n');
   }

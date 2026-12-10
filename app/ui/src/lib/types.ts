@@ -526,6 +526,10 @@ export type Settings = {
     audio_retention_days: number;
     transcript_retention_days: number | null;
     auto_export_dir: string | null;
+    /** Note-vault format (Obsidian…) of the automatic export: readable names, YAML header, tasks. */
+    auto_export_vault: boolean;
+    /** Note-vault format: [[wikilinks]] to the project and the participants. */
+    auto_export_wikilinks: boolean;
     excluded_titles: string[];
     /** Rappeler, au début de l'écoute, de prévenir les participants. */
     consent_reminder: boolean;

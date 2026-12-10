@@ -7,6 +7,9 @@ use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+mod vault;
+pub use vault::AutoExportStyle;
+
 /// Formats d'export : `markdown` (complet), `txt`, `srt`, `vtt` (transcription seule).
 pub const FORMATS: [&str; 4] = ["markdown", "txt", "srt", "vtt"];
 
@@ -144,6 +147,20 @@ fn separator(lang: &str) -> &'static str {
 
 pub(crate) fn meeting_markdown(db: &Db, id: &str, lang: &str) -> Result<String> {
     let d = db.meeting_detail(id)?.context("réunion introuvable")?;
+    let segs = db.segments(id, false, false)?;
+    markdown_with(db, &d, &segs, lang, None)
+}
+
+/// The markdown export of a meeting (`segments`: its transcript without asides or echoes). With
+/// a note-vault `style`, the actions are tasks and the decisions say what they replace (see
+/// [`vault`]); the YAML header is added by the caller.
+fn markdown_with(
+    db: &Db,
+    d: &crate::model::MeetingDetail,
+    segs: &[Segment],
+    lang: &str,
+    style: Option<&AutoExportStyle>,
+) -> Result<String> {
     let m = &d.meeting;
     let date = crate::report::meeting_date(m, lang);
     let title = crate::report::meeting_title(m, lang);
@@ -158,8 +175,17 @@ pub(crate) fn meeting_markdown(db: &Db, id: &str, lang: &str) -> Result<String> 
             out.push_str(&format!("# {title} — {date}\n\n_({none})_\n"));
         }
     }
-    // An Actions section in any language (its marker, #230) already lists them.
-    if !d.actions.is_empty() && crate::report::section(&out, "Actions").is_none() {
+    if let Some(style) = style {
+        if let Some(body) = vault::decisions(db, d, lang)? {
+            out = vault::replace_section_body(&out, "Décisions", &body)
+                .unwrap_or_else(|| format!("{out}\n## {}\n{body}", crate::i18n::tr(lang, "Décisions", "Decisions")));
+        }
+        if !d.actions.is_empty() {
+            let body = vault::actions(d, lang, style);
+            out = vault::replace_section_body(&out, "Actions", &body).unwrap_or_else(|| format!("{out}\n## Actions\n{body}"));
+        }
+    } else if !d.actions.is_empty() && crate::report::section(&out, "Actions").is_none() {
+        // An Actions section in any language (its marker, #230) already lists them.
         out.push_str("\n## Actions\n");
         // An owner is a name, or a speaker label: shown as the transcript shows that speaker.
         let speakers = crate::prompts::speaker_names(&d.speakers);
@@ -182,11 +208,10 @@ pub(crate) fn meeting_markdown(db: &Db, id: &str, lang: &str) -> Result<String> 
             out.push_str(&format!("- [{}] `{}` {}{} ({v})\n", r.kind, r.reference, r.title.clone().unwrap_or_default(), link));
         }
     }
-    let segs = db.segments(id, false, false)?;
     if !segs.is_empty() {
-        let names = export_names(&d.speakers, &segs, lang);
+        let names = export_names(&d.speakers, segs, lang);
         out.push_str(&format!("\n---\n\n## {}\n\n", crate::i18n::tr(lang, "Transcription", "Transcript")));
-        for line in crate::prompts::transcript_with(&segs, &names, separator(lang)).lines() {
+        for line in crate::prompts::transcript_with(segs, &names, separator(lang)).lines() {
             out.push_str(line);
             out.push_str("  \n");
         }
@@ -194,23 +219,36 @@ pub(crate) fn meeting_markdown(db: &Db, id: &str, lang: &str) -> Result<String> 
     Ok(out)
 }
 
-/// Écrit `<dossier>/<id>.md` et renvoie le chemin.
+/// [`auto_export_as`] in the plain format: `<dir>/<id>.md`.
+pub fn auto_export(db: &Db, id: &str, dir: &Path, lang: &str) -> Result<Option<PathBuf>> {
+    auto_export_as(db, id, dir, lang, &AutoExportStyle::default())
+}
+
+/// Writes the automatic export of a meeting and returns its path: `<dir>/<id>.md`, or in the
+/// note-vault format `<dir>/<date> <title> [<short id>].md` (see [`AutoExportStyle`]). The meeting's file
+/// in the other format, and its file under an earlier name (renamed meeting), are removed.
 /// Automatic export (Settings → Privacy): never a confidential meeting. Confidentiality is
 /// read again before and after writing a temporary file, which is only renamed if the
 /// meeting has not switched to confidential in the meantime, and once more after the rename:
 /// a meeting made confidential or deleted while the file was being moved into place loses it,
 /// whichever of this check and the removal that follows the switch comes last.
-/// `lang`: the interface language, for the title line (see `meeting_export`).
-pub fn auto_export(db: &Db, id: &str, dir: &Path, lang: &str) -> Result<Option<PathBuf>> {
-    let Some(p) = auto_export_path(dir, id) else {
+/// `lang`: the interface language, for the title line, the headings and the file name (see
+/// `meeting_export`).
+pub fn auto_export_as(db: &Db, id: &str, dir: &Path, lang: &str, style: &AutoExportStyle) -> Result<Option<PathBuf>> {
+    let Some(plain) = auto_export_path(dir, id) else {
         bail!("identifiant de réunion invalide");
     };
     let confidential = || -> Result<bool> { Ok(db.get_meeting(id)?.map(|m| m.confidential).unwrap_or(true)) };
     if confidential()? {
         return Ok(None);
     }
-    let md = meeting_markdown(db, id, lang)?;
     std::fs::create_dir_all(dir)?;
+    let (md, p) = if style.vault {
+        let d = db.meeting_detail(id)?.context("réunion introuvable")?;
+        (vault::markdown(db, &d, lang, style)?, vault::target(dir, &d.meeting, lang)?)
+    } else {
+        (meeting_markdown(db, id, lang)?, plain.clone())
+    };
     let tmp = dir.join(format!(".{id}.md.tmp"));
     std::fs::write(&tmp, md)?;
     if confidential()? {
@@ -218,6 +256,10 @@ pub fn auto_export(db: &Db, id: &str, dir: &Path, lang: &str) -> Result<Option<P
         return Ok(None);
     }
     std::fs::rename(&tmp, &p)?;
+    if style.vault {
+        remove_plain_export(dir, id);
+    }
+    vault::remove(dir, id, Some(&p));
     if confidential()? {
         remove_auto_export(dir, id);
         return Ok(None);
@@ -225,15 +267,22 @@ pub fn auto_export(db: &Db, id: &str, dir: &Path, lang: &str) -> Result<Option<P
     Ok(Some(p))
 }
 
-/// File written by [`auto_export`] for a meeting: `<dir>/<id>.md`. `None` when the id could
-/// name a file elsewhere (path separators, `..`).
+/// File written by [`auto_export`] for a meeting in the plain format: `<dir>/<id>.md`. `None`
+/// when the id could name a file elsewhere (path separators, `..`).
 pub(crate) fn auto_export_path(dir: &Path, id: &str) -> Option<PathBuf> {
     crate::paths::valid_meeting_id(id).then(|| dir.join(format!("{id}.md")))
 }
 
-/// Removes the automatic export of a meeting made confidential or deleted: exactly
-/// `<dir>/<id>.md`, the file [`auto_export`] writes, and nothing else in the folder.
+/// Removes the automatic export of a meeting made confidential or deleted, in either format:
+/// exactly `<dir>/<id>.md`, and the note-vault files of the meeting (name ending with
+/// ` [<short id>].md`, header not naming another meeting), and nothing else in the folder.
 pub(crate) fn remove_auto_export(dir: &Path, id: &str) {
+    remove_plain_export(dir, id);
+    vault::remove(dir, id, None);
+}
+
+/// Removes exactly `<dir>/<id>.md`.
+fn remove_plain_export(dir: &Path, id: &str) {
     let Some(p) = auto_export_path(dir, id) else { return };
     match std::fs::remove_file(&p) {
         Ok(()) => tracing::info!("automatic export of meeting {id} removed"),
