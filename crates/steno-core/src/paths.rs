@@ -4,14 +4,12 @@
 //! its own environment, it hands the completed `PATH` to each lookup and each child process.
 
 use std::ffi::{OsStr, OsString};
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::OnceLock;
 use std::time::Duration;
 
 /// Dossier des données : `~/Library/Application Support/Steno` sur macOS,
-/// `~/.local/share/Steno` sous Linux (`$XDG_DATA_HOME/Steno`).
+/// `~/.local/share/Steno` sous Linux (`$XDG_DATA_HOME/Steno`), `%LOCALAPPDATA%\Steno` on Windows.
 pub(crate) fn home() -> PathBuf {
     // Unit tests keep to their own folders, whatever the environment (see `user_dir`).
     if !cfg!(test)
@@ -20,7 +18,15 @@ pub(crate) fn home() -> PathBuf {
     {
         return PathBuf::from(h);
     }
-    user_dir("data", dirs::data_dir())
+    user_dir("data", data_parent())
+}
+
+/// The user's folder that holds Sténo's data folder: `dirs::data_dir()` on macOS and Linux, the
+/// local `%LOCALAPPDATA%` on Windows rather than the roaming `%APPDATA%` that `dirs::data_dir()`
+/// names there: the database, the kept audio and the models (about 700 MB) belong to this
+/// computer and must not follow a roaming profile to a server.
+fn data_parent() -> Option<PathBuf> {
+    if cfg!(windows) { dirs::data_local_dir() } else { dirs::data_dir() }
 }
 
 /// Sténo's folder in one of the user's own (`kind`: `data` or `cache`).
@@ -91,9 +97,11 @@ pub fn db_path() -> PathBuf {
     home().join("steno.db")
 }
 
-/// Tampons audio temporaires : `~/Library/Caches/Steno` sur macOS, `~/.cache/Steno` sous Linux.
+/// Tampons audio temporaires : `~/Library/Caches/Steno` sur macOS, `~/.cache/Steno` sous Linux,
+/// `%LOCALAPPDATA%\Steno\cache` on Windows (the system's cache folder there is `%LOCALAPPDATA%`
+/// itself, which already holds the data folder).
 pub(crate) fn cache_dir() -> PathBuf {
-    if !cfg!(test) && std::env::var("STENO_HOME").map(|h| !h.is_empty()).unwrap_or(false) {
+    if !cfg!(test) && (cfg!(windows) || std::env::var("STENO_HOME").map(|h| !h.is_empty()).unwrap_or(false)) {
         return home().join("cache");
     }
     user_dir("cache", dirs::cache_dir())
@@ -160,7 +168,7 @@ pub fn rotate_log(path: &Path, max_bytes: u64) -> std::io::Result<bool> {
 /// (Sur macOS, le sidecar Swift range ses modèles lui-même, via FluidAudio.)
 #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the Linux sidecar has a models folder"))]
 pub(crate) fn models_dir() -> PathBuf {
-    models_dir_from(std::env::var("STENO_MODELS_DIR").ok().as_deref(), std::env::var("STENO_HOME").ok().as_deref(), dirs::data_dir())
+    models_dir_from(std::env::var("STENO_MODELS_DIR").ok().as_deref(), std::env::var("STENO_HOME").ok().as_deref(), data_parent())
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the Linux sidecar has a models folder"))]
@@ -179,10 +187,11 @@ fn models_dir_from(models: Option<&str>, steno_home: Option<&str>, data: Option<
 /// nouveaux emplacements existent déjà ou si `STENO_HOME` est fixé.
 pub fn migrate_legacy() -> std::io::Result<()> {
     // Unit tests never move the user's own folders (see `user_dir`).
-    if cfg!(test) || std::env::var("STENO_HOME").map(|h| !h.is_empty()).unwrap_or(false) {
+    // The former name never shipped on Windows: a `Scribe` folder there belongs to another app.
+    if cfg!(test) || cfg!(windows) || std::env::var("STENO_HOME").map(|h| !h.is_empty()).unwrap_or(false) {
         return Ok(());
     }
-    for (base, new) in [(dirs::data_dir(), home()), (dirs::cache_dir(), cache_dir())] {
+    for (base, new) in [(data_parent(), home()), (dirs::cache_dir(), cache_dir())] {
         let Some(old) = base.map(|b| b.join("Scribe")) else { continue };
         if old.is_dir() && !new.exists() {
             std::fs::rename(&old, &new)?;
@@ -217,6 +226,10 @@ pub fn ensure_dirs() -> std::io::Result<()> {
 /// Creates a folder (and its parents) readable by the user only (0700 on Unix); an existing
 /// folder is brought back to 0700 when possible. Transcripts, prompts and logs are stored
 /// there.
+///
+/// On Windows the folder keeps the access list it inherits from its parent: under
+/// `%LOCALAPPDATA%` (the user's profile) that is the user, `SYSTEM` and the administrators only.
+/// A `STENO_HOME` elsewhere gets whatever that folder grants.
 pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     if dir.as_os_str().is_empty() {
         return Ok(());
@@ -234,7 +247,8 @@ pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Writes a file readable by the user only (0600 on Unix), even if it already existed.
+/// Writes a file readable by the user only (0600 on Unix), even if it already existed. On Windows
+/// it inherits its folder's access list (see [`create_private_dir`]).
 pub(crate) fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let mut opts = std::fs::OpenOptions::new();
@@ -256,10 +270,12 @@ pub(crate) fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
 // MARK: - Programs
 
 /// Marks the `PATH` printed by the login shell, so whatever its profile prints is ignored.
+#[cfg_attr(windows, allow(dead_code, reason = "no login shell on Windows"))]
 const PATH_MARKER: &str = "__STENO_PATH__";
 
 /// Time the login shell gets to print its `PATH`: a profile that waits for a terminal must not
 /// block every program lookup.
+#[cfg_attr(windows, allow(dead_code, reason = "no login shell on Windows"))]
 const LOGIN_SHELL_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// `PATH` for the programs Sténo looks up and starts (agent CLIs, document converters, build
@@ -271,13 +287,22 @@ const LOGIN_SHELL_TIMEOUT: Duration = Duration::from_secs(10);
 /// 1. the process `PATH`, read on every call, so an explicit `PATH` (a terminal, the tests, the
 ///    fake agents of `fixtures/fake-bin`) always wins;
 /// 2. the `PATH` of the user's login shell (rustup, asdf, mise, nvm… set up in the profile),
-///    asked once per process, and only when it has no controlling terminal;
+///    asked once per process, and only when it has no controlling terminal; on Windows, the
+///    system and user `Path` of the registry instead, read once per process (a program installed
+///    after the session started is found without logging out);
 /// 3. the usual install directories (`~/.local/bin`, `~/.cargo/bin`, Homebrew, `/usr/local/bin`,
-///    npm, Bun and Volta, Snap, `/usr/bin`, `/bin`).
+///    npm, Bun and Volta, Snap, `/usr/bin`, `/bin`; on Windows: npm, WinGet, Scoop, Cargo,
+///    `~\.local\bin`, Node.js and `System32`).
 pub fn effective_path() -> OsString {
     let current = std::env::var_os("PATH").unwrap_or_default();
-    let home = std::env::var_os("HOME");
-    merge_paths(&[&current, login_shell_path()], &standard_dirs(home.as_deref()))
+    merge_paths(&[&current, login_shell_path()], &standard_dirs())
+}
+
+/// File name of the program `name` on this system: `name.exe` on Windows, `name` elsewhere. For
+/// the programs installed with Sténo and looked up by path (the audio sidecar, `steno-llm`);
+/// [`resolve_program`] adds the suffix by itself.
+pub fn exe_name(name: &str) -> String {
+    format!("{name}{}", std::env::consts::EXE_SUFFIX)
 }
 
 /// Full path of `bin`, searched in [`effective_path`]; a name with a `/` is taken as a path
@@ -306,9 +331,47 @@ fn resolve_in(bin: impl AsRef<OsStr>, path: &OsStr) -> Result<PathBuf, which::Er
     which::which_in(bin, Some(path), cwd)
 }
 
+/// Usual install directories of command-line tools on this system.
+fn standard_dirs() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        windows_standard_dirs(|name| std::env::var_os(name))
+    } else {
+        unix_standard_dirs(std::env::var_os("HOME").as_deref())
+    }
+}
+
+/// Usual install directories of command-line tools on Windows, from the environment variables
+/// `var` gives (`USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `ProgramFiles`, `SystemRoot`): the
+/// native installers of the agent CLIs (`%USERPROFILE%\.local\bin`), Cargo, npm's global folder,
+/// WinGet, Scoop, Bun, Volta, Node.js, then the system's own folders. A directory whose variable
+/// is missing or not an absolute path is left out.
+#[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows, tested everywhere"))]
+fn windows_standard_dirs(var: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
+    let under = |name: &str, parts: &[&str]| {
+        let base = PathBuf::from(var(name)?);
+        base.is_absolute().then(|| parts.iter().fold(base, |dir, part| dir.join(part)))
+    };
+    [
+        under("USERPROFILE", &[".local", "bin"]),
+        under("USERPROFILE", &[".cargo", "bin"]),
+        under("APPDATA", &["npm"]),
+        under("LOCALAPPDATA", &["Microsoft", "WinGet", "Links"]),
+        under("USERPROFILE", &["scoop", "shims"]),
+        under("USERPROFILE", &[".bun", "bin"]),
+        under("LOCALAPPDATA", &["Volta", "bin"]),
+        under("ProgramFiles", &["nodejs"]),
+        under("SystemRoot", &["System32"]),
+        under("SystemRoot", &[]),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 /// Usual install directories of command-line tools on macOS and Linux. Those under `home` are
 /// left out when it is missing or not an absolute path.
-fn standard_dirs(home: Option<&OsStr>) -> Vec<PathBuf> {
+#[cfg_attr(windows, allow(dead_code, reason = "not used on Windows"))]
+fn unix_standard_dirs(home: Option<&OsStr>) -> Vec<PathBuf> {
     let home = home.map(Path::new).filter(|h| h.is_absolute());
     let in_home = |dir: &str| home.map(|h| h.join(dir));
     let system = |dir: &str| Some(PathBuf::from(dir));
@@ -334,24 +397,19 @@ fn standard_dirs(home: Option<&OsStr>) -> Vec<PathBuf> {
 }
 
 /// Joins the `PATH` lists in `lists`, then the directories of `extra`, keeping the first
-/// occurrence of each directory. Empty entries (the current directory, for a shell) and entries
-/// that a `PATH` cannot hold (a NUL byte, a `:`) are dropped.
+/// occurrence of each directory, with this system's separator (`:`, `;` on Windows). Empty
+/// entries (the current directory, for a shell) and entries that a `PATH` cannot hold (a NUL
+/// byte; a `:` on Unix, a `"` on Windows) are dropped. A `C:\…` entry is kept on Windows.
 fn merge_paths(lists: &[&OsStr], extra: &[PathBuf]) -> OsString {
     let mut dirs: Vec<PathBuf> = vec![];
     for dir in lists.iter().flat_map(std::env::split_paths).chain(extra.iter().cloned()) {
         let bytes = dir.as_os_str().as_encoded_bytes();
-        if !bytes.is_empty() && !bytes.contains(&0) && !bytes.contains(&b':') && !dirs.contains(&dir) {
+        if !bytes.is_empty() && !bytes.contains(&0) && std::env::join_paths([&dir]).is_ok() && !dirs.contains(&dir) {
             dirs.push(dir);
         }
     }
-    let mut path = OsString::new();
-    for (i, dir) in dirs.iter().enumerate() {
-        if i > 0 {
-            path.push(":");
-        }
-        path.push(dir);
-    }
-    path
+    // Cannot fail: every entry was checked above.
+    std::env::join_paths(&dirs).unwrap_or_default()
 }
 
 /// `PATH` of the user's login shell, asked once per process (empty when the shell fails).
@@ -363,8 +421,16 @@ fn login_shell_path() -> &'static OsStr {
     LOGIN_PATH.get_or_init(ask_login_shell)
 }
 
+#[cfg(not(windows))]
 fn ask_login_shell() -> OsString {
     if has_controlling_terminal() { OsString::new() } else { probe_login_shell().unwrap_or_default() }
+}
+
+/// Windows has no login shell to ask: the session's `PATH` is built from the registry, the
+/// system's `Path` then the user's, which is read again here (see [`registry`]).
+#[cfg(windows)]
+fn ask_login_shell() -> OsString {
+    registry::session_path()
 }
 
 static LOGIN_PATH: OnceLock<OsString> = OnceLock::new();
@@ -400,11 +466,127 @@ async fn init_off_runtime(cell: &'static OnceLock<OsString>, init: fn() -> OsStr
     }
 }
 
+#[cfg(not(windows))]
 fn has_controlling_terminal() -> bool {
     cfg!(unix) && std::fs::File::open("/dev/tty").is_ok()
 }
 
+/// Expands the `%NAME%` references of a registry value of type `REG_EXPAND_SZ` with `var`, as
+/// Windows does when it builds a session's environment. An unknown variable, or a lone `%`, is
+/// left as it is.
+#[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows, tested everywhere"))]
+fn expand_env_refs(value: &str, var: impl Fn(&str) -> Option<OsString>) -> OsString {
+    let mut out = OsString::new();
+    let mut rest = value;
+    while let Some(start) = rest.find('%') {
+        let (before, after) = rest.split_at(start);
+        out.push(before);
+        let after = after.get(1..).unwrap_or_default();
+        match after.find('%') {
+            Some(end) => {
+                let name = after.get(..end).unwrap_or_default();
+                match (!name.is_empty()).then(|| var(name)).flatten() {
+                    Some(v) => out.push(v),
+                    None => {
+                        out.push("%");
+                        out.push(name);
+                        out.push("%");
+                    }
+                }
+                rest = after.get(end + 1..).unwrap_or_default();
+            }
+            None => {
+                out.push("%");
+                rest = after;
+            }
+        }
+    }
+    out.push(rest);
+    out
+}
+
+/// The `PATH` that Windows gives a new session, read from the registry.
+#[cfg(windows)]
+mod registry {
+    use std::ffi::{OsStr, OsString};
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS};
+    use windows_sys::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_EXPAND_SZ, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW,
+    };
+
+    const SYSTEM_ENVIRONMENT: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
+
+    /// The system's `Path`, then the user's, their `%NAME%` references expanded (empty when
+    /// neither can be read).
+    pub(super) fn session_path() -> OsString {
+        let system = string_value(HKEY_LOCAL_MACHINE, SYSTEM_ENVIRONMENT, "Path").unwrap_or_default();
+        let user = string_value(HKEY_CURRENT_USER, "Environment", "Path").unwrap_or_default();
+        super::merge_paths(&[&system, &user], &[])
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        OsStr::new(s).encode_wide().chain(Some(0)).collect()
+    }
+
+    /// A `REG_SZ` or `REG_EXPAND_SZ` value, expanded with this process's environment.
+    fn string_value(root: HKEY, key: &str, name: &str) -> Option<OsString> {
+        let (key, name) = (wide(key), wide(name));
+        let mut buf: Vec<u16> = vec![0; 1024];
+        for _ in 0..4 {
+            let mut bytes = u32::try_from(buf.len() * 2).ok()?;
+            let mut kind = 0u32;
+            let status = get_value(root, &key, &name, &mut kind, &mut buf, &mut bytes);
+            if status == ERROR_MORE_DATA {
+                buf.resize(usize::try_from(bytes).ok()?.div_ceil(2) + 1, 0);
+                continue;
+            }
+            if status != ERROR_SUCCESS {
+                return None;
+            }
+            buf.truncate(usize::try_from(bytes).ok()? / 2);
+            while buf.last() == Some(&0) {
+                buf.pop();
+            }
+            let text = OsString::from_wide(&buf);
+            if kind != REG_EXPAND_SZ {
+                return Some(text);
+            }
+            return Some(super::expand_env_refs(&text.to_string_lossy(), |v| std::env::var_os(v)));
+        }
+        None
+    }
+
+    /// `RegGetValueW` for a string value, unexpanded; `bytes` holds the size of `buf` in bytes
+    /// and receives the size of the value.
+    #[expect(unsafe_code, reason = "reading the registry is a Win32 call; std has no API for it")]
+    fn get_value(root: HKEY, key: &[u16], name: &[u16], kind: &mut u32, buf: &mut [u16], bytes: &mut u32) -> u32 {
+        if key.last() != Some(&0) || name.last() != Some(&0) || usize::try_from(*bytes).map_or(true, |b| b > buf.len() * 2) {
+            return u32::MAX;
+        }
+        // SAFETY: `key` and `name` are NUL-terminated UTF-16 strings (checked above) that outlive
+        // the call; `buf` is writable for `*bytes` bytes (checked above), and `kind` and `bytes`
+        // are valid for writes. `RegGetValueW` writes no more than `*bytes` bytes into `buf` and
+        // returns `ERROR_MORE_DATA` when the value does not fit. A predefined root key needs no
+        // closing.
+        unsafe {
+            RegGetValueW(
+                root,
+                key.as_ptr(),
+                name.as_ptr(),
+                RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
+                kind,
+                buf.as_mut_ptr().cast(),
+                bytes,
+            )
+        }
+    }
+}
+
+#[cfg(not(windows))]
 fn probe_login_shell() -> Option<OsString> {
+    use std::io::Read;
+    use std::process::Stdio;
     let default_shell = if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/bash" };
     let shell = std::env::var_os("SHELL").filter(|s| !s.is_empty()).unwrap_or_else(|| default_shell.into());
     let mut child = match std::process::Command::new(&shell)
@@ -474,6 +656,7 @@ fn probe_login_shell() -> Option<OsString> {
 }
 
 /// The text between the first two [`PATH_MARKER`]s of `out`.
+#[cfg_attr(windows, allow(dead_code, reason = "no login shell on Windows"))]
 fn marked_path(out: &[u8]) -> Option<OsString> {
     let out = String::from_utf8_lossy(out);
     let (_, rest) = out.split_once(PATH_MARKER)?;
@@ -606,6 +789,7 @@ mod tests {
         assert_eq!(std::fs::read(&f).unwrap(), b"transcription");
     }
 
+    #[cfg(unix)]
     #[test]
     fn process_path_comes_first_then_login_shell_then_standard_dirs() {
         let merged = merge_paths(
@@ -616,17 +800,101 @@ mod tests {
         assert_eq!(merge_paths(&[OsStr::new("")], &[]), "");
     }
 
+    /// Windows: entries are separated by `;` and every one holds a `:` after its drive letter.
+    #[cfg(windows)]
+    #[test]
+    fn windows_entries_with_a_drive_letter_are_kept() {
+        let merged = merge_paths(
+            &[OsStr::new(r"C:\Fake\bin;;C:\Windows\System32;"), OsStr::new("C:\\Login\\bin;C:\\Fake\\bin;C:\\a\0b")],
+            &[PathBuf::from(r"C:\Program Files\nodejs"), PathBuf::from(""), PathBuf::from(r#"C:\we"ird"#)],
+        );
+        assert_eq!(merged, r"C:\Fake\bin;C:\Windows\System32;C:\Login\bin;C:\Program Files\nodejs");
+    }
+
+    /// Whatever the system: a list built with its own separator comes back whole, in order and
+    /// without duplicates, and an entry that cannot be written in a `PATH` is dropped.
+    #[test]
+    fn merged_path_uses_this_system_s_separator() {
+        let root = if cfg!(windows) { r"C:\" } else { "/" };
+        let dir = |name: &str| Path::new(root).join("made-up").join(name);
+        let process = std::env::join_paths([dir("one"), dir("two")]).unwrap();
+        let login = std::env::join_paths([dir("two"), dir("three")]).unwrap();
+        let separator = if cfg!(windows) { "a;b" } else { "a:b" };
+        let merged = merge_paths(&[&process, &login], &[dir("four"), dir("one"), PathBuf::from(format!("{root}{separator}"))]);
+        let back: Vec<PathBuf> = std::env::split_paths(&merged).collect();
+        if cfg!(windows) {
+            // Windows quotes an entry that holds its separator, and keeps it.
+            assert_eq!(back[..4], [dir("one"), dir("two"), dir("three"), dir("four")]);
+        } else {
+            assert_eq!(back, [dir("one"), dir("two"), dir("three"), dir("four")]);
+        }
+    }
+
     #[test]
     fn standard_dirs_depend_on_an_absolute_home() {
-        let dirs = standard_dirs(Some(OsStr::new("/home/ines")));
+        let dirs = unix_standard_dirs(Some(OsStr::new("/home/ines")));
         assert_eq!(dirs[..2], [PathBuf::from("/home/ines/.local/bin"), PathBuf::from("/home/ines/.cargo/bin")]);
         assert!(dirs.contains(&PathBuf::from("/home/ines/.volta/bin")));
         assert_eq!(dirs[dirs.len() - 2..], [PathBuf::from("/usr/bin"), PathBuf::from("/bin")]);
-        let system_only = standard_dirs(None);
+        let system_only = unix_standard_dirs(None);
         assert_eq!(system_only.len(), dirs.len() - 5);
         assert!(system_only.iter().all(|d| !d.starts_with("/home/ines")));
-        assert_eq!(standard_dirs(Some(OsStr::new(""))), system_only);
-        assert_eq!(standard_dirs(Some(OsStr::new("relative/home"))), system_only);
+        // An absolute path on this system (`/…` is not one on Windows).
+        if cfg!(unix) {
+            assert_eq!(unix_standard_dirs(Some(OsStr::new(""))), system_only);
+            assert_eq!(unix_standard_dirs(Some(OsStr::new("relative/home"))), system_only);
+        }
+    }
+
+    #[test]
+    fn windows_standard_dirs_come_from_the_user_s_folders() {
+        let root = if cfg!(windows) { r"C:\" } else { "/" };
+        let profile = Path::new(root).join("Users").join("ines");
+        let env = |profile: &Path| {
+            let profile = profile.to_path_buf();
+            move |name: &str| -> Option<OsString> {
+                Some(match name {
+                    "USERPROFILE" => profile.clone().into(),
+                    "APPDATA" => profile.join("AppData").join("Roaming").into(),
+                    "LOCALAPPDATA" => profile.join("AppData").join("Local").into(),
+                    "SystemRoot" => Path::new(root).join("Windows").into(),
+                    _ => return None,
+                })
+            }
+        };
+        let dirs = windows_standard_dirs(env(&profile));
+        assert_eq!(dirs[..2], [profile.join(".local").join("bin"), profile.join(".cargo").join("bin")]);
+        assert!(dirs.contains(&profile.join("AppData").join("Roaming").join("npm")));
+        assert!(dirs.contains(&profile.join("AppData").join("Local").join("Microsoft").join("WinGet").join("Links")));
+        // `ProgramFiles` is missing: no Node.js folder.
+        assert!(!dirs.iter().any(|d| d.ends_with("nodejs")));
+        assert_eq!(dirs[dirs.len() - 2..], [Path::new(root).join("Windows").join("System32"), Path::new(root).join("Windows")]);
+        // A relative variable is no folder.
+        let relative = windows_standard_dirs(env(Path::new("relative")));
+        assert!(relative.iter().all(|d| d.is_absolute()));
+        assert_eq!(relative.len(), 2);
+        assert!(windows_standard_dirs(|_| None).is_empty());
+    }
+
+    #[test]
+    fn registry_values_expand_their_variables() {
+        let var = |name: &str| match name {
+            "SystemRoot" => Some(OsString::from(r"C:\Windows")),
+            "USERPROFILE" => Some(OsString::from(r"C:\Users\ines")),
+            _ => None,
+        };
+        assert_eq!(
+            expand_env_refs(r"%SystemRoot%\system32;%USERPROFILE%\.local\bin", var),
+            r"C:\Windows\system32;C:\Users\ines\.local\bin"
+        );
+        assert_eq!(expand_env_refs(r"%Unknown%\bin;50%;%%", var), r"%Unknown%\bin;50%;%%");
+        assert_eq!(expand_env_refs(r"C:\Tools", var), r"C:\Tools");
+        assert_eq!(expand_env_refs("", var), "");
+    }
+
+    #[test]
+    fn program_file_names_have_this_system_s_suffix() {
+        assert_eq!(exe_name("steno-audio"), if cfg!(windows) { "steno-audio.exe" } else { "steno-audio" });
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -668,7 +936,8 @@ mod tests {
         }
         let effective: Vec<PathBuf> = std::env::split_paths(&effective_path()).collect();
         assert_eq!(effective[..expected.len()], expected[..]);
-        assert!(effective.contains(&PathBuf::from("/usr/bin")));
+        let system_dir = standard_dirs().pop().unwrap();
+        assert!(effective.contains(&system_dir), "{}", system_dir.display());
         assert_eq!(command("true").get_envs().find(|(k, _)| *k == "PATH").and_then(|(_, v)| v), Some(effective_path().as_os_str()));
         let tokio_cmd = async_command("true");
         assert_eq!(tokio_cmd.as_std().get_envs().find(|(k, _)| *k == "PATH").and_then(|(_, v)| v), Some(effective_path().as_os_str()));
@@ -697,7 +966,7 @@ mod tests {
         let tool = script("steno-test-tool", "#!/usr/bin/env steno-test-interpreter\n");
         let before = std::env::var_os("PATH");
         let current = before.clone().unwrap_or_default();
-        let path = merge_paths(&[dir.path().as_os_str(), &current], &standard_dirs(None));
+        let path = merge_paths(&[dir.path().as_os_str(), &current], &unix_standard_dirs(None));
         assert!(resolve_in("steno-test-tool", &current).is_err());
         let found = resolve_in("steno-test-tool", &path).unwrap();
         assert_eq!(found, tool);

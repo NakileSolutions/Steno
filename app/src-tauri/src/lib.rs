@@ -47,7 +47,10 @@ fn sidecar_spec() -> SidecarSpec {
             return SidecarSpec { program: p.clone(), args: a.to_vec() };
         }
     }
-    let next_to_exe = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("steno-audio"))).filter(|p| p.exists());
+    let next_to_exe = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join(steno_core::paths::exe_name("steno-audio"))))
+        .filter(|p| p.exists());
     SidecarSpec { program: next_to_exe.map(|p| p.display().to_string()).unwrap_or_else(|| "steno-audio".into()), args: vec![] }
 }
 

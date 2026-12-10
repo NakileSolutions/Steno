@@ -24,10 +24,10 @@ Contents:
 ## 1. SQLite schema
 
 File: `~/Library/Application Support/Steno/steno.db` on macOS,
-`~/.local/share/Steno/steno.db` on Linux (environment variable `STENO_HOME` to change the
-folder, used by the tests).
+`~/.local/share/Steno/steno.db` on Linux, `%LOCALAPPDATA%\Steno\steno.db` on Windows (not
+supported yet, #946) (environment variable `STENO_HOME` to change the folder, used by the tests).
 Pragmas at every open: `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`.
-File permissions: `0600`. Migrations: `crates/steno-core/src/db/migrations/NNN_*.sql`,
+File permissions: `0600` (on Windows, the access list inherited from the user's profile). Migrations: `crates/steno-core/src/db/migrations/NNN_*.sql`,
 applied by `rusqlite_migration` (`user_version`). A `VACUUM INTO` backup is made before any
 migration of a non-empty database.
 A database whose `user_version` is higher than the number of migrations this version knows

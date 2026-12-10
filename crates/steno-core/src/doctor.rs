@@ -701,7 +701,11 @@ fn system_items(core: &Core) -> Vec<DoctorItem> {
     #[cfg(target_os = "linux")]
     linux_checks(core, &mut v);
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    v.push(item("Système", "warn", "système non pris en charge : capture audio indisponible (mode simulation possible)", None));
+    {
+        // No system-specific check here yet (Windows: #964 follow-ups).
+        let _ = core;
+        v.push(item("Système", "warn", "système non pris en charge : capture audio indisponible (mode simulation possible)", None));
+    }
     v
 }
 

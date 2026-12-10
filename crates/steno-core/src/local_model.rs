@@ -206,12 +206,12 @@ pub(crate) fn helper() -> Option<PathBuf> {
         // The Cargo binary first: in a development build, `tauri-build` leaves the placeholder
         // of `bundle.externalBin` as `steno-llm` next to it.
         if dev {
-            candidates.push(d.join("steno-llm-runner"));
+            candidates.push(d.join(crate::paths::exe_name("steno-llm-runner")));
         }
-        candidates.push(d.join("steno-llm"));
+        candidates.push(d.join(crate::paths::exe_name("steno-llm")));
     }
     if let Some(h) = dirs::home_dir() {
-        candidates.push(h.join(".local/lib/steno/steno-llm"));
+        candidates.push(h.join(".local/lib/steno").join(crate::paths::exe_name("steno-llm")));
     }
     candidates.push(PathBuf::from("/Applications/Steno.app/Contents/MacOS/steno-llm"));
     candidates.into_iter().find(|p| p.is_file()).or_else(|| if dev { crate::paths::resolve_program("steno-llm").ok() } else { None })

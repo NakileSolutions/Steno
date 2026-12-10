@@ -43,10 +43,10 @@ pub fn is_recording_path(path: &std::path::Path) -> bool {
 pub fn installed_sidecar() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = vec![];
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.canonicalize().ok()).as_deref().and_then(std::path::Path::parent) {
-        candidates.push(dir.join("steno-audio"));
+        candidates.push(dir.join(crate::paths::exe_name("steno-audio")));
     }
     let home = crate::paths::home();
-    candidates.push(home.join(".local/lib/steno/steno-audio"));
+    candidates.push(home.join(".local/lib/steno").join(crate::paths::exe_name("steno-audio")));
     if cfg!(target_os = "macos") {
         candidates.push(PathBuf::from("/Applications/Steno.app/Contents/MacOS/steno-audio"));
         candidates.push(home.join("Applications/Steno.app/Contents/MacOS/steno-audio"));

@@ -34,7 +34,31 @@ pub(crate) fn process_gone(owner: &str) -> bool {
     found == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
-#[cfg(not(unix))]
+/// Windows: the process cannot be opened because no process has this id, or it has exited (a
+/// handle another program still holds keeps an exited process's id taken).
+#[cfg(windows)]
+#[expect(unsafe_code, reason = "std has no way to ask whether a pid exists; OpenProcess does")]
+pub(crate) fn process_gone(owner: &str) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    // 0 is the idle process and 4 the system: never a heartbeat's.
+    let Some(pid) = owner.parse::<u32>().ok().filter(|p| *p > 4) else { return false };
+    // SAFETY: OpenProcess takes no pointers; it returns a new handle, or null on failure.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        // Access denied (another user's process) means it exists.
+        return std::io::Error::last_os_error().raw_os_error() == i32::try_from(ERROR_INVALID_PARAMETER).ok();
+    }
+    let mut code: u32 = 0;
+    // SAFETY: `handle` was just opened with the right to query the process, and `code` is valid
+    // for writes. The handle is closed once, right after.
+    let read = unsafe { GetExitCodeProcess(handle, &mut code) };
+    // SAFETY: `handle` is open and owned here; it is not used after this call.
+    unsafe { CloseHandle(handle) };
+    read != 0 && u32::try_from(STILL_ACTIVE).is_ok_and(|active| code != active)
+}
+
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn process_gone(_owner: &str) -> bool {
     false
 }
@@ -136,5 +160,28 @@ impl Db {
     pub(crate) fn other_process_running(&self) -> Result<bool> {
         let own = std::process::id().to_string();
         Ok(self.get_runtime(HEARTBEAT)?.is_some_and(|(pid, at)| pid != own && heartbeat_live(&pid, &at)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::process_gone;
+
+    #[test]
+    fn a_running_process_is_not_gone_an_exited_one_is() {
+        assert!(!process_gone(&std::process::id().to_string()));
+        // This test program, asked only to list its tests: it exits at once.
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--list", "--format", "terse", "a_running_process_is_not_gone"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id().to_string();
+        child.wait().unwrap();
+        drop(child);
+        assert!(process_gone(&pid), "process {pid} exited");
+        for not_a_pid in ["", "abc", "0", "1", "-5"] {
+            assert!(!process_gone(not_a_pid), "{not_a_pid:?}");
+        }
     }
 }

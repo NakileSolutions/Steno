@@ -3,13 +3,14 @@
 Everything Sténo writes stays on your computer, in two folders of your own: the **data folder**
 and the **cache folder**. `STENO_HOME` moves both (the cache becomes `$STENO_HOME/cache`).
 
-| | macOS | Linux |
-|---|---|---|
-| Data folder | `~/Library/Application Support/Steno/` | `~/.local/share/Steno/` |
-| Cache folder | `~/Library/Caches/Steno/` | `~/.cache/Steno/` |
+| | macOS | Linux | Windows (not supported yet, #946) |
+|---|---|---|---|
+| Data folder | `~/Library/Application Support/Steno/` | `~/.local/share/Steno/` | `%LOCALAPPDATA%\Steno\` |
+| Cache folder | `~/Library/Caches/Steno/` | `~/.cache/Steno/` | `%LOCALAPPDATA%\Steno\cache\` |
 
 The data folder, the cache folder and their `runs/`, `backups/` and `logs/` folders are readable
-by your account only (mode 700).
+by your account only (mode 700). On Windows they keep the access list of your profile folder
+(your account, `SYSTEM` and the administrators), and stay out of the roaming `%APPDATA%`.
 
 ## Data folder
 

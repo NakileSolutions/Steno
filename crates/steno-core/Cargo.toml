@@ -24,7 +24,6 @@ regex.workspace = true
 unicode-normalization.workspace = true
 dirs.workspace = true
 which.workspace = true
-libc = "0.2"
 base64 = "0.23"
 pdf-extract = "0.12"
 # Already in the tree through pdf-extract (lopdf) and zip: decode PDF streams with a bound
@@ -43,6 +42,14 @@ chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
 # Already in the tree through zip and chacha20: wipes the password and the key after use.
 zeroize = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+# Already in the tree (tokio, which, tempfile…): the Win32 calls std has no API for (the user's
+# PATH in the registry, whether a process still runs).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Threading"] }
 
 [dev-dependencies]
 tempfile = "3"

@@ -4813,6 +4813,7 @@ dependencies = [
  "uuid",
  "weezl 0.2.1",
  "which",
+ "windows-sys 0.61.2",
  "zeroize",
  "zip",
 ]

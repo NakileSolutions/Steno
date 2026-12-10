@@ -41,7 +41,7 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
 /// A future that completes when the process is asked to stop: Ctrl+C (SIGINT) and, on Unix,
 /// SIGTERM (`kill`, `systemctl stop`, `timeout`, process supervisors) and SIGHUP (closed
-/// terminal). The long-running commands (`serve`, `daemon`) then stop the core cleanly instead
+/// terminal); on Windows, Ctrl+Break, a closed console, logoff and shutdown. The long-running commands (`serve`, `daemon`) then stop the core cleanly instead
 /// of dying with the signal's default action, which would leave the meeting live and the
 /// heartbeat held.
 ///
@@ -62,7 +62,28 @@ fn shutdown_signal() -> Result<impl Future<Output = ()> + Send + 'static> {
             }
         })
     }
-    #[cfg(not(unix))]
+    // Windows: Ctrl+C and Ctrl+Break, the console window closed, the user logging off, the
+    // system shutting down. Windows ends the process a few seconds after the last three whatever
+    // it does: the core gets that long to stop.
+    #[cfg(windows)]
+    {
+        use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_logoff, ctrl_shutdown};
+        let mut interrupt = ctrl_c().context("Ctrl+C handler")?;
+        let mut brk = ctrl_break().context("Ctrl+Break handler")?;
+        let mut close = ctrl_close().context("console close handler")?;
+        let mut logoff = ctrl_logoff().context("logoff handler")?;
+        let mut shutdown = ctrl_shutdown().context("shutdown handler")?;
+        Ok(async move {
+            tokio::select! {
+                _ = interrupt.recv() => {}
+                _ = brk.recv() => {}
+                _ = close.recv() => {}
+                _ = logoff.recv() => {}
+                _ = shutdown.recv() => {}
+            }
+        })
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         Ok(async {
             let _ = tokio::signal::ctrl_c().await;
