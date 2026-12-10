@@ -524,7 +524,7 @@ pub mod tests {
         let path = std::env::var_os("PATH").unwrap_or_default();
         std::env::split_paths(&path)
             .chain(["/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"].map(std::path::PathBuf::from))
-            .map(|dir| dir.join("ffmpeg"))
+            .map(|dir| dir.join(format!("ffmpeg{}", std::env::consts::EXE_SUFFIX)))
             .find(|p| p.is_file())
             .map(|p| p.to_string_lossy().into_owned())
     }
@@ -536,7 +536,8 @@ pub mod tests {
     fn compressed_formats_made_by_ffmpeg_decode() {
         // CI installs ffmpeg: there, a missing one fails rather than leaving the fallback untested.
         let Some(ffmpeg) = test_ffmpeg() else {
-            assert!(std::env::var_os("CI").is_none(), "ffmpeg missing on CI: compressed formats untested");
+            // Windows runners have none, and no Windows sidecar imports recordings yet.
+            assert!(std::env::var_os("CI").is_none() || cfg!(windows), "ffmpeg missing on CI: compressed formats untested");
             eprintln!("ffmpeg missing: compressed formats not tested");
             return;
         };

@@ -8,7 +8,8 @@
 //! | Retranscription de fin de réunion (langue imposée : fr, en, es, de) | Canary 180M Flash int8 | ≈ 150 Mo |
 //! | Diarisation | pyannote segmentation 3.0 + 3D-Speaker ERes2Net | ≈ 45 Mo |
 //!
-//! Dossier : `STENO_MODELS_DIR`, sinon `$STENO_HOME/models`, sinon `~/.local/share/Steno/models`.
+//! Folder: `STENO_MODELS_DIR`, else `$STENO_HOME/models`, else `models` in Sténo's data folder
+//! (`~/.local/share/Steno/models` on Linux, `%LOCALAPPDATA%\Steno\models` on Windows).
 //! Les modèles sont téléchargés depuis les publications de sherpa-onnx sur GitHub
 //! (`make install` les télécharge d'avance avec `--prefetch-models`) ; aucun audio ne sort.
 
@@ -46,11 +47,92 @@ pub fn models_dir() -> PathBuf {
     {
         return PathBuf::from(h).join("models");
     }
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("Steno").join("models")
+    // The core's data folder (`steno_core::paths::data_dir`): on Windows the local
+    // `%LOCALAPPDATA%`, not the roaming `%APPDATA%` that `dirs::data_dir()` names there (about
+    // 700 MB of models must not follow a roaming profile to a server).
+    let parent = if cfg!(windows) { dirs::data_local_dir() } else { dirs::data_dir() };
+    parent.unwrap_or_else(|| PathBuf::from(".")).join("Steno").join("models")
 }
 
+/// Most threads one model uses.
+const MAX_THREADS: usize = 4;
+
+/// Threads per model: one per physical core this process may use, at most [`MAX_THREADS`].
 fn threads() -> i32 {
-    std::thread::available_parallelism().ok().and_then(|n| i32::try_from(n.get().min(4)).ok()).unwrap_or(2)
+    let logical = std::thread::available_parallelism().map(std::num::NonZero::get).unwrap_or(2);
+    thread_count(logical, physical_cores())
+}
+
+/// `logical`: the logical processors this process may use; `physical`: the machine's cores, when
+/// known. On hyperthreaded CPUs two threads on one core slow each other down: on 4-vCPU runners
+/// (2 cores) Parakeet ran faster with 2 threads than with 4, on Windows and Linux alike, while
+/// the 4-core ARM64 runner (no SMT) was faster with 4 (`docs/spikes.md`, S6).
+fn thread_count(logical: usize, physical: Option<usize>) -> i32 {
+    let n = physical.map_or(logical, |p| p.min(logical)).clamp(1, MAX_THREADS);
+    i32::try_from(n).unwrap_or(1)
+}
+
+/// Physical cores: CPUs that share a core list the same siblings in sysfs.
+#[cfg(target_os = "linux")]
+fn physical_cores() -> Option<usize> {
+    let entries = std::fs::read_dir("/sys/devices/system/cpu").ok()?;
+    let siblings = entries.flatten().filter_map(|entry| {
+        let name = entry.file_name();
+        let number = name.to_str()?.strip_prefix("cpu")?;
+        if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let topology = entry.path().join("topology");
+        // `core_cpus_list` since Linux 5.6, `thread_siblings_list` before.
+        std::fs::read_to_string(topology.join("core_cpus_list"))
+            .or_else(|_| std::fs::read_to_string(topology.join("thread_siblings_list")))
+            .ok()
+    });
+    count_cores(siblings)
+}
+
+/// The number of distinct sibling lists (one per physical core); `None` when there is none.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only used on Linux, tested everywhere"))]
+fn count_cores(siblings: impl IntoIterator<Item = String>) -> Option<usize> {
+    let cores: std::collections::HashSet<String> = siblings.into_iter().map(|s| s.trim().to_owned()).collect();
+    (!cores.is_empty()).then_some(cores.len())
+}
+
+/// Physical cores of the processor group this process runs in.
+#[cfg(windows)]
+#[expect(unsafe_code, reason = "std has no way to count physical cores; GetLogicalProcessorInformation does")]
+fn physical_cores() -> Option<usize> {
+    use windows_sys::Win32::System::SystemInformation::{
+        GetLogicalProcessorInformation, RelationProcessorCore, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
+    };
+    let entry = size_of::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION>();
+    let mut bytes: u32 = 0;
+    // SAFETY: a null buffer with a length of 0 only asks for the length needed, written to
+    // `bytes` (valid for writes); the call fails with ERROR_INSUFFICIENT_BUFFER, as expected.
+    unsafe { GetLogicalProcessorInformation(std::ptr::null_mut(), &mut bytes) };
+    let capacity = usize::try_from(bytes).ok()?.div_ceil(entry);
+    if capacity == 0 {
+        return None;
+    }
+    let mut infos: Vec<SYSTEM_LOGICAL_PROCESSOR_INFORMATION> = Vec::with_capacity(capacity);
+    let mut len = u32::try_from(capacity * entry).ok()?;
+    // SAFETY: `infos` owns room for `capacity` entries, `len` bytes, and `len` is valid for
+    // writes; the call writes at most `len` bytes and sets `len` to what it wrote.
+    let ok = unsafe { GetLogicalProcessorInformation(infos.as_mut_ptr(), &mut len) };
+    if ok == 0 {
+        return None;
+    }
+    let filled = (usize::try_from(len).ok()? / entry).min(capacity);
+    // SAFETY: the call succeeded and initialized the first `len` bytes, `filled` whole entries
+    // (plain data, no destructor), within the capacity.
+    unsafe { infos.set_len(filled) };
+    let cores = infos.iter().filter(|info| info.Relationship == RelationProcessorCore).count();
+    (cores > 0).then_some(cores)
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn physical_cores() -> Option<usize> {
+    None
 }
 
 // MARK: - Téléchargement
@@ -260,7 +342,9 @@ fn read_error(e: std::io::Error, label: &str) -> anyhow::Error {
 /// Name prefix of the temporary download folders, followed by `<pid>-<ms>`.
 const PARTIAL_PREFIX: &str = ".partiel-";
 
-/// A temporary download folder in the models directory, removed when dropped.
+/// A temporary download folder in the models directory, removed when dropped. It holds public
+/// models only and gets the models folder's own access: on Windows the access list inherited
+/// from `%LOCALAPPDATA%` (the user, `SYSTEM` and the administrators).
 struct PartialDir(PathBuf);
 
 impl PartialDir {
@@ -287,12 +371,41 @@ fn remove_stale_partials(dir: &Path) {
         let name = entry.file_name();
         let Some(rest) = name.to_str().and_then(|n| n.strip_prefix(PARTIAL_PREFIX)) else { continue };
         let pid = rest.split('-').next().and_then(|p| p.parse::<u32>().ok());
-        let running = pid.is_some_and(|p| p != std::process::id() && Path::new(&format!("/proc/{p}")).exists());
+        let running = pid.is_some_and(|p| p != std::process::id() && process_running(p));
         if !running {
             crate::log::info(&format!("removing an unfinished model download: {}", entry.path().display()));
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
+}
+
+/// Whether a process with this id is running (Linux: `/proc`).
+#[cfg(not(windows))]
+fn process_running(pid: u32) -> bool {
+    Path::new(&format!("/proc/{pid}")).exists()
+}
+
+/// Windows: whether a process with this id is running. `true` whenever that is not certain (a
+/// process of another user that cannot be opened): its folder may be a download in progress.
+#[cfg(windows)]
+#[expect(unsafe_code, reason = "std has no way to ask whether a pid exists; OpenProcess does")]
+fn process_running(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    // SAFETY: OpenProcess takes no pointers; it returns a new handle, or null on failure.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        // No process has this id; any other failure (access denied) means one exists.
+        return std::io::Error::last_os_error().raw_os_error() != i32::try_from(ERROR_INVALID_PARAMETER).ok();
+    }
+    let mut code: u32 = 0;
+    // SAFETY: `handle` was just opened with the right to query the process, and `code` is valid
+    // for writes. The handle is closed once, right after.
+    let read = unsafe { GetExitCodeProcess(handle, &mut code) };
+    // SAFETY: `handle` is open and owned here; it is not used after this call.
+    unsafe { CloseHandle(handle) };
+    // A process that has exited keeps its id while another program holds a handle to it.
+    read == 0 || u32::try_from(STILL_ACTIVE).is_ok_and(|active| code == active)
 }
 
 /// `--prefetch-models` : tous les modèles (transcription, VAD, retranscription, diarisation).
@@ -855,15 +968,56 @@ mod tests {
         // A process id above the kernel's limit (pid_max ≤ 2^22) is never running.
         let stale = dir.path().join(format!("{PARTIAL_PREFIX}99999999-1"));
         let mine = dir.path().join(format!("{PARTIAL_PREFIX}{}-1", std::process::id()));
-        // The parent of this test process is running: its folder may be a download in progress.
-        let live = dir.path().join(format!("{PARTIAL_PREFIX}{}-1", std::os::unix::process::parent_id()));
+        // Another running process: its folder may be a download in progress.
+        let mut other = running_process();
+        let live = dir.path().join(format!("{PARTIAL_PREFIX}{}-1", other.id()));
         for d in [&stale, &mine, &live] {
             std::fs::create_dir_all(d.join("sous-dossier")).unwrap();
         }
         std::fs::write(dir.path().join("silero_vad.onnx"), b"model").unwrap();
         remove_stale_partials(dir.path());
+        let _ = other.kill();
+        let _ = other.wait();
         assert_eq!(partial_dirs(dir.path()), vec![live.file_name().unwrap().to_string_lossy().into_owned()]);
         assert!(dir.path().join("silero_vad.onnx").is_file());
+    }
+
+    /// A process that runs until killed (at most a minute).
+    fn running_process() -> std::process::Child {
+        let mut command = if cfg!(windows) {
+            let mut c = std::process::Command::new("ping");
+            c.args(["-n", "60", "127.0.0.1"]);
+            c
+        } else {
+            let mut c = std::process::Command::new("sleep");
+            c.arg("60");
+            c
+        };
+        command.stdout(std::process::Stdio::null()).spawn().unwrap()
+    }
+
+    #[test]
+    fn thread_count_follows_physical_cores() {
+        // Hyperthreaded: 4 logical processors on 2 cores.
+        assert_eq!(thread_count(4, Some(2)), 2);
+        // No SMT, or cores unknown: the logical processors.
+        assert_eq!(thread_count(4, Some(4)), 4);
+        assert_eq!(thread_count(3, None), 3);
+        // Never more than this process may use, nor than MAX_THREADS, nor less than one.
+        assert_eq!(thread_count(2, Some(8)), 2);
+        assert_eq!(thread_count(16, Some(8)), 4);
+        assert_eq!(thread_count(1, Some(0)), 1);
+    }
+
+    #[test]
+    fn cores_are_counted_once_per_sibling_list() {
+        let lists = ["0,2\n", "1,3\n", "0,2\n", "1,3\n"].map(String::from);
+        assert_eq!(count_cores(lists), Some(2));
+        assert_eq!(count_cores(["0-1\n", "0-1"].map(String::from)), Some(1));
+        assert_eq!(count_cores(Vec::new()), None);
+        if let Some(cores) = physical_cores() {
+            assert!(cores >= 1);
+        }
     }
 
     /// Calls `recognizer()` on a thread; the receiver gets its result.

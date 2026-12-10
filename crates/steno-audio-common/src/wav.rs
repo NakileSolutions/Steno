@@ -2,6 +2,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
@@ -44,12 +45,19 @@ impl WavWriter {
 
     /// Opens the recording at `path` to resume it (a meeting restarted after an interruption):
     /// a valid file is kept and written at its end, an invalid one is set aside.
+    ///
+    /// A new file is readable by the user only: 0600 on Unix. On Windows it keeps the access list
+    /// it inherits from its folder, as the core's data folder does (`steno_core::paths`): under
+    /// `%LOCALAPPDATA%` (the user's profile) that is the user, `SYSTEM` and the administrators
+    /// only. A `STENO_HOME` elsewhere gets whatever that folder grants.
     pub fn create(path: &Path, sample_rate: u32) -> Result<Self> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).with_context(|| format!("création de {}", dir.display()))?;
         }
         let mut options = OpenOptions::new();
-        options.read(true).write(true).mode(0o600);
+        options.read(true).write(true);
+        #[cfg(unix)]
+        options.mode(0o600);
         match options.open(path) {
             Ok(mut file) => {
                 if let Some(data_bytes) = resume_bytes(&mut file, sample_rate)? {
@@ -488,6 +496,18 @@ pub fn load_mono_16k(path: &Path) -> Result<Vec<f32>> {
 mod tests {
     use super::*;
 
+    /// The file is readable by the user only (0600). Windows relies on the folder's inherited
+    /// access list instead (`WavWriter::create`).
+    fn assert_owner_only(p: &Path) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(p).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        #[cfg(not(unix))]
+        let _ = p;
+    }
+
     #[test]
     fn restart_preserves_samples_and_aligns_both_channels() {
         let dir = tempfile::tempdir().unwrap();
@@ -539,8 +559,7 @@ mod tests {
             assert_eq!(s.len(), samples);
             assert!((s[0] - value).abs() < 1e-3);
         }
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_owner_only(&p);
     }
 
     #[test]
@@ -552,8 +571,7 @@ mod tests {
         w.append_silence(1600).unwrap();
         assert!((w.duration_seconds() - 0.2).abs() < 1e-9);
         w.close().unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_owner_only(&p);
         let s = load_mono_16k(&p).unwrap();
         assert_eq!(s.len(), 3200);
         assert!((s[10] - 0.5).abs() < 1e-3);

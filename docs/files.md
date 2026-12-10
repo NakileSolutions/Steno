@@ -22,7 +22,7 @@ by your account only (mode 700). On Windows they keep the access list of your pr
 | `runs/<meeting id>/`, `runs/_global/` | One folder per meeting for the agent (and one for questions about past meetings): its instructions in the CLI's format (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `INSTRUCTIONS.md`) and, in `.steno/`, the files of each run (Claude Code settings, read-only policy, prompt file for the CLIs that read it from a file). Kept so that the agent can resume its session. | Yes, with Sténo closed: it is written again at the next request. Deleting a meeting removes its folder. |
 | `audio/<meeting id>.m4a` (macOS), `audio/<meeting id>.ogg` (Linux) | A meeting's audio, kept only when you asked for it to play the meeting back (D-004, off by default): your mic and the call mixed, asides cut out. Never for a confidential meeting. | Use "Delete the audio" on the meeting's page; deleting the meeting or the transcript retention removes it too. |
 | `models/llm/` | Models of the local AI, downloaded from Settings → AI agent → Local AI. | Delete them from Settings. |
-| `models/` (Linux) | Speech models of the Linux audio sidecar (`STENO_MODELS_DIR` to move them). | Yes; they are downloaded again at the next meeting (about 700 MB). |
+| `models/` (Linux, Windows) | Speech models of the Linux audio sidecar, and of the future Windows one (`STENO_MODELS_DIR` to move them). | Yes; they are downloaded again at the next meeting (about 700 MB). |
 | `calendars.txt` (Linux) | Your `.ics` calendar files and addresses, one per line (README, Linux specifics). | Yes. |
 
 On macOS the speech models are kept by the audio sidecar in FluidAudio's own model cache, not in

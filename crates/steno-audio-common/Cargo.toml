@@ -13,8 +13,10 @@ description = "Sténo — system-independent code of the audio sidecars (protoco
 # only download and compile libraries nothing uses.
 [features]
 # Speech models (sherpa-onnx: download, checks, loading), the live pipeline and its backlog, and
-# the end of `transcribe_file` that runs the models.
-speech = ["dep:sherpa-onnx", "dep:crossbeam-channel", "dep:dirs", "dep:ureq", "dep:bzip2", "dep:sha2", "dep:tar"]
+# the end of `transcribe_file` that runs the models. Linux and Windows. On Windows the sidecar
+# must be built with `-C target-feature=+crt-static` (sherpa-onnx's prebuilt libraries use the
+# static C runtime): see `src/lib.rs`.
+speech = ["dep:sherpa-onnx", "dep:crossbeam-channel", "dep:dirs", "dep:ureq", "dep:bzip2", "dep:sha2", "dep:tar", "dep:windows-sys"]
 # Echo cancellation (WebRTC AEC3) on the microphone, with the call app's sound as reference.
 # Without it, `aec::EchoCanceller3::new` returns `None`.
 aec = ["dep:webrtc-audio-processing"]
@@ -44,6 +46,11 @@ tar = { version = "0.4", optional = true }
 
 # `aec`
 webrtc-audio-processing = { version = "2.1", features = ["bundled"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+# `speech`. Already in the tree (steno-core, tokio…): the Win32 calls std has no API for (whether
+# the process that left a partial model download still runs, the number of physical cores).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_SystemInformation", "Win32_System_Threading"], optional = true }
 
 [dev-dependencies]
 tempfile = "3"

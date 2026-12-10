@@ -4792,6 +4792,7 @@ dependencies = [
  "unicode-normalization",
  "ureq",
  "webrtc-audio-processing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

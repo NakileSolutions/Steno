@@ -314,7 +314,7 @@ Sizes: S ≤ 3 days, M ≤ 2 weeks, L > 2 weeks.
 | Capture | Microphone, device changes, WebRTC AEC on MSVC, headset detection | M |
 | Capture | Call detection and titles | M |
 | Capture | Permissions, call-app catalogue, contract and docs | S |
-| Models | Un-gate sherpa-onnx, `+crt-static`, local model folder, stale-download check, ACLs on recordings, thread count | M |
+| Models | Un-gate sherpa-onnx, `+crt-static`, local model folder, stale-download check, ACLs on recordings, thread count (done in `steno-audio-common`, issue #963; the sidecar still has to set `+crt-static`) | M |
 | Models | Laptop benchmark campaign (x64, ARM64, battery, two channels in a call) | M |
 | Desktop | `PATH`, `.exe` names, data folders, ACLs, heartbeat, priority, locale, platform, doctor | M |
 | Desktop | Job Objects for agent processes, `.cmd` shims | M |

@@ -393,13 +393,24 @@ mod tests {
         })
     }
 
+    /// A file every write to fails: `/dev/full` (disk full) on Linux, a read-only handle
+    /// elsewhere.
+    fn unwritable(dir: &std::path::Path) -> File {
+        if cfg!(target_os = "linux") {
+            return File::options().write(true).open("/dev/full").unwrap();
+        }
+        let path = dir.join("read-only.wav");
+        File::create(&path).unwrap();
+        File::open(&path).unwrap()
+    }
+
     #[test]
     fn a_failing_recording_is_reported_once_and_listening_goes_on() {
         let dir = tempfile::tempdir().unwrap();
         let at_limit = dir.path().join("them.wav");
         let writers = [
-            // Disk full from the first write.
-            (WavWriter::on_file(&dir.path().join("me.wav"), File::options().write(true).open("/dev/full").unwrap(), 0), "me.wav"),
+            // Disk full (or read-only) from the first write.
+            (WavWriter::on_file(&dir.path().join("me.wav"), unwritable(dir.path()), 0), "me.wav"),
             // 4 GiB WAV limit reached after one second of audio (about 37 hours at 16 kHz).
             (WavWriter::on_file(&at_limit, File::create(&at_limit).unwrap(), u32::MAX - 66 - 32_000), "them.wav"),
         ];

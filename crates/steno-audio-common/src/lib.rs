@@ -9,36 +9,50 @@
 //! future sidecar for another system reuses this crate and brings its own capture, call
 //! detection and window titles (`docs/spikes.md`, S6).
 //!
-//! Gates: no module depends on Linux. `wav`, `media`, `filejob` and `pipeline` still use Unix
-//! file permissions (`std::os::unix`), hence `cfg(unix)`. The `speech` feature adds the models,
-//! the live pipeline and its backlog; the `aec` feature the real echo canceller (without it,
-//! [`aec::EchoCanceller3::new`] returns `None`). Both are off by default so that this crate
-//! builds and tests on macOS without the native libraries only a sidecar needs.
+//! Gates: no module depends on Linux, and every module builds on Unix and Windows. The `speech`
+//! feature adds the models, the live pipeline and its backlog; the `aec` feature the real echo
+//! canceller (without it, [`aec::EchoCanceller3::new`] returns `None`). Both are off by default
+//! so that this crate builds and tests on macOS without the native libraries only a sidecar
+//! needs.
+//!
+//! Windows: the prebuilt sherpa-onnx libraries that `speech` links are built against the static
+//! C runtime (`/MT`), so a sidecar that enables it must be built with
+//! `-C target-feature=+crt-static` (otherwise the link mixes runtimes: `LNK4098`). Set it for
+//! the sidecar's build only, for example
+//! `RUSTFLAGS="-C target-feature=+crt-static" cargo build -p <sidecar> --target x86_64-pc-windows-msvc`
+//! (with `--target`, the flags skip build scripts and procedural macros). Not in
+//! `.cargo/config.toml`: a `[target.<windows triple>]` `rustflags` there would also apply to the
+//! Tauri app, the CLI and the local AI helper (llama.cpp, built by CMake), and every native
+//! library they build would then have to use the static runtime too, which nothing has tried.
+//! A build without it stops here with that explanation.
+
+#[cfg(all(feature = "speech", target_env = "msvc", not(target_feature = "crt-static")))]
+compile_error!(
+    "steno-audio-common's `speech` feature links sherpa-onnx's prebuilt Windows libraries, which \
+     use the static C runtime: build the sidecar with RUSTFLAGS=\"-C target-feature=+crt-static\" \
+     and an explicit --target (see the crate documentation)"
+);
 
 pub mod aec;
 pub mod calls;
 pub mod devices;
+pub mod filejob;
 pub mod filters;
 pub mod ical;
 pub mod levels;
 pub mod log;
+pub mod media;
 pub mod post;
 pub mod protocol;
 pub mod resample;
 pub mod segmenter;
 pub mod text;
 pub mod titles;
-
-#[cfg(unix)]
-pub mod filejob;
-#[cfg(unix)]
-pub mod media;
-#[cfg(unix)]
 pub mod wav;
 
 #[cfg(feature = "speech")]
 pub mod backlog;
 #[cfg(feature = "speech")]
 pub mod models;
-#[cfg(all(unix, feature = "speech"))]
+#[cfg(feature = "speech")]
 pub mod pipeline;
