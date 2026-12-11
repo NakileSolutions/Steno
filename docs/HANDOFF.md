@@ -139,7 +139,10 @@ AppIndicator icon, clicking on notifications.
   `steno-llm-<triple>.exe` under Git Bash (or create two empty files with those names): tauri-build
   only copies them, Windows will not start them. Run the app with `STENO_SIDECAR` set to the fake
   sidecar (`steno replay fixtures/daily-45min.jsonl --speed 20`), as `make dev` does. The fake
-  agents of `fixtures/fake-bin` are shell scripts that Windows does not start: still to port.
+  agents of `fixtures/fake-bin` are Python scripts that Windows does not start by themselves:
+  the CLI's tests start them through copies of a small launcher named `claude.exe`, `agy.exe`…
+  (`crates/steno-cli/tests/support/`), so the acceptance tests run in CI's `windows` job;
+  `make dev` and Playwright do not use it yet.
 - **Opening a `.steno` file from Explorer**: the installer's file association (`fileAssociations`
   in `tauri.conf.json`) runs `steno-app.exe "%1"`. `opened.rs` reads a drive path (`C:\…`) as a
   path: `Url::parse` takes it for a URL of scheme `c`, which dropped every file opened this way.

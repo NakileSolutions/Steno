@@ -324,7 +324,7 @@ jobs:
           # app/src-tauri/ includes the installer's configuration (tauri.windows.conf.json,
           # windows/); the core's tests run install.ps1 and sign-release.sh.
           windows=false
-          if grep -qE '^(fixtures/protocol/|crates/steno-(core|protocol|cli|llm|audio-common|audio-windows)/|app/src-tauri/|app/ui/package(-lock)?\.json$|Makefile$|Cargo\.(toml|lock)$|\.cargo/|scripts/(install\.ps1|sign-release\.sh)$|\.github/workflows/ci\.yml$)' <<< "$files"; then
+          if grep -qE '^(fixtures/(protocol|fake-bin)/|crates/steno-(core|protocol|cli|llm|audio-common|audio-windows)/|app/src-tauri/|app/ui/package(-lock)?\.json$|Makefile$|Cargo\.(toml|lock)$|\.cargo/|scripts/(install\.ps1|sign-release\.sh)$|\.github/workflows/ci\.yml$)' <<< "$files"; then
             windows=true
           fi
           echo "windows=$windows" >> "$GITHUB_OUTPUT"
@@ -395,20 +395,22 @@ jobs:
 
   # Windows (issue #946, docs/spikes.md S6): what builds on Windows today, so that a regression
   # there is seen as the port goes on. Runs only when a pull request or a push to main touches
-  # the shared crates, the app, the Windows sidecar, the protocol golden files, the workspace
-  # manifest, lockfile or Cargo configuration, the Makefile, the UI's dependencies or this
-  # workflow (the `changes` job), and on demand.
+  # the shared crates, the app, the Windows sidecar, the protocol golden files, the fake agent
+  # CLIs, the workspace manifest, lockfile or Cargo configuration, the Makefile, the UI's
+  # dependencies or this workflow (the `changes` job), and on demand.
   # Covered: the UI (types, unit tests, production build) and the crates that build, pass clippy
   # and pass their tests on Windows: the protocol, the local AI helper, the core, the CLI, the
   # shared audio crate (with and without its `speech` and `aec` features), the Windows sidecar
   # (default features, echo cancellation included) and the app (built with the `.exe` sidecar
   # placeholders that `bundle.externalBin` needs). The installer has a job of its own
-  # (windows-installer, below). Tests that drive a shell script (fake
-  # sidecars, release scripts) or check Unix behaviour (file modes, signals) are `cfg(unix)`.
+  # (windows-installer, below). The CLI's acceptance tests run the fake agent CLIs
+  # (fixtures/fake-bin, Python scripts) through copies of a small `.exe` launcher
+  # (crates/steno-cli/tests/support), with the runner's Python. Tests that drive a shell script
+  # (fake sidecars, a test's own fake agent, release scripts) or check Unix behaviour (file
+  # modes, signals) are `cfg(unix)`.
   # Not covered yet, each to be added here by the issue that makes it pass:
-  # - the tests that run the fake agent CLIs (fixtures/fake-bin, sh scripts: most of the CLI's
-  #   acceptance tests) are ignored on Windows, and the custom command's tests
-  #   (agents::custom::tests, `sh -c`) skipped below, until #967 makes them run there.
+  # - the custom command's tests (agents::custom::tests, `sh -c`: the custom command is off on
+  #   Windows) are skipped below, and so is the Codex acceptance test (Codex is off there, #967).
   # - the app actually started and used (#968).
   # - steno-audio-linux: the Linux sidecar, never shipped on Windows, where its manifest has
   #   unused dependencies.
@@ -495,12 +497,16 @@ jobs:
       # As on Linux: updates::tests::real_version_tag_verified needs this published, signed tag.
       - name: Release tag for the update signature test
         run: git fetch --depth=1 --no-tags origin tag v0.2.2
+      # The fake agent CLIs are Python scripts (the runner's Python, no setup action): fail here,
+      # clearly, rather than in every acceptance test if it ever goes missing.
+      - name: Python for the fake agent CLIs
+        run: python --version
       - name: Build and test (protocol, local AI helper, core, CLI, shared audio crate, app)
         env:
           # The tests expect the default language, French, as Linux runners give it (`C.UTF-8`);
           # the Windows runner's locale is en-US, which Sténo now reads.
           LANGUAGE: fr
-        # Skipped: the custom command's tests (`sh -c`, #967, above).
+        # Skipped: the custom command's tests (`sh -c`, above).
         run: |
           cargo build $PACKAGES --locked
           cargo test $PACKAGES --locked --no-fail-fast -- --skip agents::custom::tests

@@ -39,9 +39,11 @@ sync when a new version is checked. Adapters without a checked version are not c
   | `custom` | **off** (no `sh`) |
   | `local` | as elsewhere |
 
-  The acceptance tests that use the fake CLIs (`crates/steno-cli/tests/acceptance.rs`) compile on
-  Windows but are ignored there: `fixtures/fake-bin` holds Python scripts that Windows cannot
-  start without an `.exe` or a `.cmd` wrapper.
+  The acceptance tests that use the fake CLIs (`crates/steno-cli/tests/acceptance.rs`) run on
+  Windows too, except Codex's: `fixtures/fake-bin` holds Python scripts, which the tests start
+  through copies of a small `.exe` launcher named after each CLI
+  (`crates/steno-cli/tests/support/fake_agent.rs`), as Sténo starts a real CLI's native `.exe`,
+  without a `cmd.exe` in between.
 
 - One **run folder per meeting** (`runs/<meeting>/` in the data folder:
   `~/Library/Application Support/Steno/` on macOS, `~/.local/share/Steno/` on Linux,

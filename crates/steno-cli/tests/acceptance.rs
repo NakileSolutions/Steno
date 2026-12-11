@@ -2,11 +2,14 @@
 //! remplacé par le fichier d'exemple et l'agent par `fixtures/fake-bin/claude`, qui appelle
 //! réellement le crochet de politique (`steno policy-hook`).
 //!
-//! Windows: these tests compile there but are ignored. The fake CLIs are Python scripts without
-//! an `.exe`, which Windows cannot start, and an npm-style `.cmd` wrapper would put `cmd.exe`
-//! between Sténo and the fake agent, which Sténo avoids for the real ones (#967). The exec-form
-//! hook used on Windows is covered by the `agents::claude_code` unit tests.
+//! Windows: the fake CLIs are Python scripts, which Windows cannot start; the tests put copies
+//! of a small launcher named after them in the `PATH` instead (`support/fake_bin.rs`), never an
+//! npm-style `.cmd` wrapper, which would put `cmd.exe` between Sténo and the fake agent. The
+//! fake `claude` calls the hook in the exec form Sténo uses there.
 #![cfg(test)]
+
+#[path = "support/fake_bin.rs"]
+mod fake_bin;
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -42,13 +45,11 @@ fn run_in_child(test: &str) -> bool {
     // is removed once the test has passed, and kept for inspection when it fails (#361).
     let dir = tempfile::Builder::new().prefix(&format!("steno-acceptance-{test}-")).tempdir().unwrap();
     let home = dir.path().to_path_buf();
-    let inherited = std::env::var_os("PATH").unwrap_or_default();
-    let path = std::env::join_paths(std::iter::once(root().join("fixtures/fake-bin")).chain(std::env::split_paths(&inherited))).unwrap();
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args([test, "--exact", "--test-threads=1"])
         .env(CHILD_MARKER, "1")
         .env("STENO_HOME", &home)
-        .env("PATH", path)
+        .env("PATH", fake_bin::path())
         .env("FAKE_CLAUDE_LOG", home.join("fake-claude.log"))
         .env("FAKE_CLAUDE_PROMPTS", home.join("fake-claude-prompts.log"))
         .env("FAKE_CLAUDE_MCP_FAIL", home.join("fake-claude-mcp.fail"))
@@ -56,7 +57,7 @@ fn run_in_child(test: &str) -> bool {
         .env("FAKE_GROK_LOG", home.join("fake-grok.log"))
         .env("FAKE_CODEX_LOG", home.join("fake-codex.log"))
         // The local AI helper: the fake one, never a `steno-llm` installed on the machine.
-        .env("STENO_LLM", root().join("fixtures/fake-bin/steno-llm"))
+        .env("STENO_LLM", fake_bin::program("steno-llm"))
         .env("FAKE_LLM_LOG", home.join("fake-llm.log"))
         .env("FAKE_LLM_HOLD", home.join("fake-llm.hold"))
         // Codex models come from `$CODEX_HOME/config.toml`, never from the real `~/.codex`.
@@ -155,7 +156,6 @@ fn cat_sidecar() -> SidecarSpec {
     replay_sidecar(&fixture())
 }
 
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
 async fn demande_texte_sources_session_et_refus() {
     if run_in_child("demande_texte_sources_session_et_refus") {
@@ -211,7 +211,6 @@ async fn demande_texte_sources_session_et_refus() {
     c.shutdown();
 }
 
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[test]
 fn mot_d_appel_detection_et_pieges() {
     if run_in_child("mot_d_appel_detection_et_pieges") {
@@ -279,7 +278,6 @@ fn mot_d_appel_detection_et_pieges() {
 }
 
 /// A failed `mcp list` (the agent CLI signed out) changes no connector, and says why.
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
 async fn failed_connector_list_keeps_the_connectors() {
     if run_in_child("failed_connector_list_keeps_the_connectors") {
@@ -305,7 +303,6 @@ async fn failed_connector_list_keeps_the_connectors() {
     assert!(after.iter().all(|c| c.status != "absent" && c.use_live));
 }
 
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
 async fn daily_complete_compte_rendu_et_correlation() {
     if run_in_child("daily_complete_compte_rendu_et_correlation") {
@@ -397,7 +394,6 @@ fn install_test_model() {
 /// D-001: a confidential meeting gets a summary written by the local AI only, whatever the
 /// agent chosen for summaries; nothing of it reaches that agent, and nothing follows (no
 /// correlation, no export). With the setting off, no summary at all, as before.
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
 async fn confidential_meeting_summary_is_local_only() {
     if run_in_child("confidential_meeting_summary_is_local_only") {
@@ -476,7 +472,6 @@ fn local_runs_with(needle: &str) -> usize {
 /// own summary agent, the quota backup): the summary is the local AI's. A withdrawal while it is
 /// written starts it over instead of dropping it, and turning the setting off meanwhile leaves the
 /// meeting without a summary, never stuck « en préparation ».
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
 async fn confidential_project_summary_withdrawn_or_turned_off() {
     if run_in_child("confidential_project_summary_withdrawn_or_turned_off") {
@@ -551,7 +546,6 @@ async fn confidential_project_summary_withdrawn_or_turned_off() {
     c.shutdown();
 }
 
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
 async fn local_ai_writes_the_summary_and_nothing_else() {
     if run_in_child("local_ai_writes_the_summary_and_nothing_else") {
@@ -599,7 +593,6 @@ async fn local_ai_writes_the_summary_and_nothing_else() {
     c.shutdown();
 }
 
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
 async fn exclusions_et_confidentialite() {
     if run_in_child("exclusions_et_confidentialite") {
@@ -644,7 +637,6 @@ async fn exclusions_et_confidentialite() {
     c.shutdown();
 }
 
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
 async fn asides_isolated_from_the_meeting() {
     if run_in_child("asides_isolated_from_the_meeting") {
@@ -660,7 +652,7 @@ async fn asides_isolated_from_the_meeting() {
     let mut rx = c.subscribe();
     let r2 = c.ask("où est le salaire de Marie ?", Some(&m.id), "hotkey").unwrap();
     assert_eq!(wait_request(&c, &r2.id).await.status, "done");
-    let last = last_call("fake-claude.log", &format!("/runs/{}/", m.id));
+    let last = last_call("fake-claude.log", &run_dir_needle(&m.id));
     assert!(last.contains("--no-session-persistence"), "aside without the meeting's session: {last}");
     assert!(!last.contains("--resume"), "{last}");
     assert_eq!(c.db().get_meeting(&m.id).unwrap().unwrap().agent_session_id, session, "meeting session untouched");
@@ -691,7 +683,6 @@ async fn asides_isolated_from_the_meeting() {
     c.shutdown();
 }
 
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
 async fn cancel_and_recap_of_an_aside_without_leak() {
     if run_in_child("cancel_and_recap_of_an_aside_without_leak") {
@@ -731,13 +722,12 @@ async fn cancel_and_recap_of_an_aside_without_leak() {
     let r = c.ask("récapitule", Some(&m.id), "hotkey").unwrap();
     assert_eq!(r.intent, "recap");
     assert_eq!(wait_request(&c, &r.id).await.status, "done");
-    let last = last_call("fake-claude.log", &format!("/runs/{}/", m.id));
+    let last = last_call("fake-claude.log", &run_dir_needle(&m.id));
     assert!(last.contains("--no-session-persistence"), "{last}");
     assert!(c.db().get_meeting(&m.id).unwrap().unwrap().agent_session_id.is_none(), "no session saved for the meeting");
     c.shutdown();
 }
 
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
 async fn switch_to_confidential_without_export_or_job() {
     if run_in_child("switch_to_confidential_without_export_or_job") {
@@ -800,7 +790,6 @@ async fn switch_to_confidential_without_export_or_job() {
     c.shutdown();
 }
 
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
 async fn meeting_deletion_without_path_traversal() {
     if run_in_child("meeting_deletion_without_path_traversal") {
@@ -823,7 +812,6 @@ fn last_prompt_with(needle: &str) -> Option<String> {
     prompts.lines().filter_map(|l| serde_json::from_str::<String>(l).ok()).rfind(|p| p.contains(needle))
 }
 
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
 async fn confidential_and_asides_never_sent_to_the_agent() {
     if run_in_child("confidential_and_asides_never_sent_to_the_agent") {
@@ -886,7 +874,6 @@ async fn confidential_and_asides_never_sent_to_the_agent() {
     c.shutdown();
 }
 
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
 async fn appel_teams_propose_sans_demarrer_et_arret_a_la_voix() {
     if run_in_child("appel_teams_propose_sans_demarrer_et_arret_a_la_voix") {
@@ -934,7 +921,6 @@ async fn appel_teams_propose_sans_demarrer_et_arret_a_la_voix() {
     c.shutdown();
 }
 
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
 async fn stop_heard_from_the_loudspeakers_does_not_stop_listening() {
     if run_in_child("stop_heard_from_the_loudspeakers_does_not_stop_listening") {
@@ -973,7 +959,6 @@ async fn stop_heard_from_the_loudspeakers_does_not_stop_listening() {
     c.shutdown();
 }
 
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
 async fn appel_slack_et_apps_desactivees() {
     if run_in_child("appel_slack_et_apps_desactivees") {
@@ -1018,29 +1003,29 @@ async fn appel_slack_et_apps_desactivees() {
     c.shutdown();
 }
 
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[test]
 fn liste_des_apps_surveillees() {
     let mut audio = steno_core::settings::AudioSettings::default();
     let ids: Vec<String> = steno_core::live::watch_list(&audio).into_iter().map(|a| a.id).collect();
     // FaceTime n'existe que sur macOS.
-    let expected: &[&str] = if cfg!(target_os = "linux") {
-        &["teams", "slack", "zoom", "webex", "discord"]
-    } else {
+    let expected: &[&str] = if cfg!(target_os = "macos") {
         &["teams", "slack", "zoom", "webex", "discord", "facetime"]
+    } else {
+        &["teams", "slack", "zoom", "webex", "discord"]
     };
     assert_eq!(ids, expected, "navigateur désactivé par défaut");
     audio.call_apps.iter_mut().for_each(|a| a.enabled = a.id == "browser");
     let w = steno_core::live::watch_list(&audio);
     assert_eq!(w.len(), 1);
-    assert!(w[0].bundles.iter().any(|b| b == "com.google.Chrome"));
+    // Windows: executable names (`chrome.exe`); elsewhere the macOS bundle id is among them.
+    let chrome = if cfg!(windows) { "chrome.exe" } else { "com.google.Chrome" };
+    assert!(w[0].bundles.iter().any(|b| b == chrome), "{:?}", w[0].bundles);
     if cfg!(target_os = "linux") {
         // Linux : nom de l'exécutable (préfixe, sans casse) et identifiants Flatpak.
         assert!(w[0].bundles.iter().any(|b| b == "firefox"));
     }
 }
 
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
 async fn agent_modele_et_reflexion_par_usage() {
     if run_in_child("agent_modele_et_reflexion_par_usage") {
@@ -1098,6 +1083,12 @@ fn assert_prompt_in_file(joined: &str, needle: &str) {
     assert!(!std::path::Path::new(path).exists(), "{path} is removed after the run");
 }
 
+/// `/runs/<meeting>/` with this system's separator: part of the paths a run passes to the agent.
+fn run_dir_needle(meeting: &str) -> String {
+    let sep = std::path::MAIN_SEPARATOR;
+    format!("{sep}runs{sep}{meeting}{sep}")
+}
+
 /// Last argument list (joined) logged in `file` by a fake agent CLI that contains `needle`.
 /// The logs are shared by tests running in parallel: never rely on the last line alone.
 fn last_call(file: &str, needle: &str) -> String {
@@ -1114,8 +1105,8 @@ fn last_codex_call(needle: &str) -> String {
     last_call("fake-codex.log", needle)
 }
 
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(windows, ignore = "Codex is off on Windows until Sténo can check its sandbox (agents::codex, #967)")]
 async fn codex_agent_runs_read_only_with_its_model_and_effort() {
     if run_in_child("codex_agent_runs_read_only_with_its_model_and_effort") {
         return;
@@ -1183,7 +1174,6 @@ async fn codex_agent_runs_read_only_with_its_model_and_effort() {
     c.shutdown();
 }
 
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
 async fn peripheriques_audio_et_signal() {
     if run_in_child("peripheriques_audio_et_signal") {
@@ -1219,7 +1209,6 @@ async fn peripheriques_audio_et_signal() {
 
 /// Phase 2 : contexte, document joint et format de sortie perso arrivent dans la demande de
 /// compte rendu ; la régénération produit une nouvelle version.
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
 async fn contexte_documents_et_format_du_compte_rendu() {
     if run_in_child("contexte_documents_et_format_du_compte_rendu") {
@@ -1301,7 +1290,6 @@ async fn contexte_documents_et_format_du_compte_rendu() {
 
 /// Délai laissé après la réunion pour ajouter du contexte : la rédaction attend, une modification
 /// la repousse, « Rédiger maintenant » la lance.
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
 async fn delai_de_contexte_avant_la_redaction() {
     if run_in_child("delai_de_contexte_avant_la_redaction") {
@@ -1354,7 +1342,6 @@ async fn delai_de_contexte_avant_la_redaction() {
 
 /// Phase 3 : réunion prévue avec participants ; l'écoute la reprend, et les participants
 /// arrivent dans la demande de compte rendu.
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
 async fn reunion_prevue_reprise_et_participants() {
     if run_in_child("reunion_prevue_reprise_et_participants") {
@@ -1406,7 +1393,6 @@ async fn reunion_prevue_reprise_et_participants() {
 /// "In-person meeting" from the UI: the `inPerson` argument is camelCase, as the Tauri command
 /// (`in_person: Option<bool>`) expects. The HTTP dispatcher must read the same name, otherwise
 /// the e2e tests hide a regression in the app.
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
 async fn in_person_meeting_through_dispatcher() {
     if run_in_child("in_person_meeting_through_dispatcher") {
@@ -1421,7 +1407,6 @@ async fn in_person_meeting_through_dispatcher() {
 
 /// A meeting started in a project gets the project's language from the first command sent to
 /// the audio sidecar; without a project, the settings' language.
-#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 #[tokio::test(flavor = "multi_thread")]
 async fn project_language_sent_to_the_sidecar() {
     if run_in_child("project_language_sent_to_the_sidecar") {

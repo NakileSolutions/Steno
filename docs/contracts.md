@@ -2012,7 +2012,8 @@ unzipped; the archive itself has no manifest.
   intents, private sentence…).
 - `fixtures/fake-bin/` (`claude`, `codex`, `agy`, `grok`): fake agent CLIs (scripts) that
   mimic the real CLIs' output, so the adapters are tested without a subscription. The tests
-  put this folder first in `PATH`.
+  put this folder first in `PATH`; on Windows, a folder of `.exe` launchers that run them
+  (`crates/steno-cli/tests/support/fake_bin.rs`) instead.
 
 ---
 
