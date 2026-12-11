@@ -35,7 +35,11 @@ test('narrow window: the meeting report is not cut off', async ({ page }) => {
   await open(page, '/meetings/daily-orion');
   const detail = page.getByRole('region', { name: 'Détail de la réunion' });
   await expect(detail.getByRole('heading', { name: 'Daily ORION' })).toBeInViewport();
-  await expect(detail.getByRole('heading', { name: 'En bref' })).toBeInViewport();
+  // The report scrolls inside its pane: where « En bref » sits depends on the fonts, and on the
+  // context line that loads after the report. Scroll to it instead of expecting it above the fold.
+  const brief = detail.getByRole('heading', { name: 'En bref' });
+  await brief.scrollIntoViewIfNeeded();
+  await expect(brief).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole('region', { name: 'Liste des réunions' }).getByRole('searchbox')).toBeInViewport();
 });
 

@@ -32,12 +32,18 @@
   let editing = $state<{ label: string; key: string } | null>(null);
   let editValue = $state('');
 
+  // Each request is numbered: a reply that comes back after a newer request (the switch was turned
+  // while the first list was still on its way) is dropped, or the older list would replace the new one.
+  let loadSeq = 0;
   async function load() {
+    const mine = ++loadSeq;
     try {
-      segments = await api.getTranscript(meetingId, showPrivate);
+      const list = await api.getTranscript(meetingId, showPrivate);
+      if (mine !== loadSeq) return;
+      segments = list;
       loaded = true;
     } catch (e) {
-      toastError(e);
+      if (mine === loadSeq) toastError(e);
     }
   }
 
