@@ -154,6 +154,7 @@ impl AgentAdapter for OpenCode {
             tool_deny_list: false,
             extra_dirs: false,
             reads_any_file: true,
+            may_write_files: false,
         }
     }
     async fn list_mcp(&self) -> Result<Vec<McpServer>> {

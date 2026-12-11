@@ -85,8 +85,8 @@ offers a message to paste into the call chat. Details in [Privacy](#privacy) and
   summary follows your headings and lists, gives your notes more weight and quotes the passage
   each one relates to under "My notes". Notes typed during an aside stay out of it. They are
   in the Markdown and PDF exports, `.steno` files (with the transcript) and search.
-- **Local AI for the summaries** (optional, **experimental**: summary quality is not measured
-  yet, and the default model may change): a model that runs on your computer writes the
+- **Local AI for the summaries** (optional, supported in 1.0; the measurements are in
+  [`docs/local-model.md`](docs/local-model.md)): a model that runs on your computer writes the
   summaries, offline and without a subscription. Settings → AI agent → Local AI lists
   a catalogue of models (fast, balanced, best quality) with their download size, the memory
   they need, their languages and license, and which ones this computer can run with an
@@ -251,8 +251,10 @@ offers a message to paste into the call chat. Details in [Privacy](#privacy) and
 - At least one agent CLI installed and signed in: `claude`, `codex`, `gemini`, `opencode`…
   Using Claude or ChatGPT in a browser or their desktop app is not enough: see
   [Never used Claude Code or Codex?](#never-used-claude-code-or-codex).
-  Only Claude Code is checked end to end on a real install; the other agents are marked
-  "Experimental" in Settings, and their read-only behaviour is not guaranteed
+  Claude Code and Codex are supported: checked end to end on a real install. Gemini CLI, OpenCode
+  and Grok Build are marked "Experimental" in Settings, and their read-only behaviour is not
+  guaranteed. Antigravity is experimental too and **can write files** on your computer despite
+  Sténo's read-only settings: Sténo warns when you choose it
   ([`docs/adapters.md`](docs/adapters.md)).
 - About 2 GB of disk space for the audio models.
 - Optional local AI for the summaries: 2 to 8 GB more for the model you download, and 8 to
@@ -592,7 +594,9 @@ The interface language and the consent message are shared when the file has them
   Antigravity or a custom command can read Sténo's database on your disk, and text planted in
   that meeting could lead it to. If that matters, use Claude Code (and the local AI for
   summaries): see [`SECURITY.md`](SECURITY.md). Sténo shows a warning when you choose one of these
-  agents, or Gemini CLI, whose reads it does not limit either; it never blocks the choice.
+  agents, or Gemini CLI, whose reads it does not limit either; it never blocks the choice. Antigravity
+  can also write files on your computer, whatever Sténo's read-only settings: Sténo warns when you
+  choose it.
 - **Excluded meetings** (Settings → Privacy): a meeting whose title contains one of these words
   is still transcribed, but made confidential, never sent to an AI that leaves the computer. The title is checked when
   the meeting starts and whenever it changes (call window, calendar event, rename); such a call

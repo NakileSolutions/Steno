@@ -30,6 +30,10 @@ const en: Record<string, string> = {
   'ne sait pas bloquer l’écriture des connecteurs': 'cannot block connector writes',
   '{agent} : cet agent peut lire les fichiers de votre ordinateur, y compris les données de Sténo avec vos réunions confidentielles.':
     '{agent}: this agent can read files on your computer, including Sténo’s data with your confidential meetings.',
+  '{agent} : cet agent peut écrire des fichiers sur votre ordinateur, et les réglages de lecture seule de Sténo ne l’en empêchent pas.':
+    '{agent}: this agent can write files on your computer, and Sténo’s read-only settings do not prevent it.',
+  'Peut écrire des fichiers sur l’ordinateur : les réglages de lecture seule de Sténo ne l’en empêchent pas':
+    'Can write files on the computer: Sténo’s read-only settings do not prevent it',
   'Agent par défaut': 'Default agent',
   'CLI officiel utilisé avec votre abonnement, pour tout usage sans réglage particulier. Aucun appel d’API payante.': 'Official CLI used with your subscription, for any use without a specific setting. No paid API calls.',
   'Autres agents ({n})': 'Other agents ({n})',
@@ -485,7 +489,6 @@ const en: Record<string, string> = {
   "Catalogue des modèles remplacé par agent/local-models.json du dossier des données : vérifiez d’où viennent ces modèles.": "Model catalogue replaced by agent/local-models.json in the data folder: check where these models come from.",
   "L’IA locale ne prend le relais que pour les comptes rendus : la corrélation, l’état du projet et la vérification des actions attendent le retour du quota.": "The local AI only takes over the summaries: correlation, project status and action checks wait for the quota to come back.",
   "Autres modèles": "Other models",
-  "Expérimental : la qualité des comptes rendus n’est pas encore mesurée, et le modèle par défaut peut changer.": "Experimental: summary quality is not measured yet, and the default model may change.",
   "Réunions confidentielles": "Confidential meetings",
   "Aucun appel à une IA qui quitte l’ordinateur : ni agent IA, ni agent de secours, ni corrélation, ni question, ni export automatique.": "No call to an AI that leaves the computer: no AI agent, no backup agent, no correlation, no question, no automatic export.",
   "Compte rendu local pour les réunions confidentielles": "Local summary for confidential meetings",

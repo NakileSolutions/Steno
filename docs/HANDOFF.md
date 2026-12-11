@@ -205,8 +205,9 @@ AppIndicator icon, clicking on notifications.
 | Wake word: detection, strict mode, variants, forbidden words, checks (syllables, history, first names), aside, voice stop | ✅ | tests `wake::*`, acceptance §6.5 (≥ 18/20, 0 false triggers) |
 | Echo suppression | ✅ | tests `echo::*`, daily replay |
 | `claude-code` adapter | ✅ on fake CLI | acceptance §5.6 (sources, session resume, refusal) |
-| `codex` adapter (experimental) | 🟡 arguments checked against `codex` 0.175.0, no live answer yet (S3) | acceptance §5.6 on fake CLI (`codex_agent_runs_read_only_with_its_model_and_effort`: answer, `exec resume` follow-up, refusal, summary) |
+| `codex` adapter (supported in 1.0, D-007; off on Windows) | ✅ arguments checked against `codex` 0.175.0 (#1015), live run validated by the maintainer (2026-12-11) | acceptance §5.6 on fake CLI (`codex_agent_runs_read_only_with_its_model_and_effort`: answer, `exec resume` follow-up, refusal, summary) |
 | `gemini`, `opencode`, `custom` adapters | 🟡 written, output parsing tested, never actually run | parser unit tests |
+| `antigravity` adapter (experimental; **can write files**, D-008: a warning where it is chosen, in Settings, `steno doctor` and `steno init`) | 🟡 options and JSON output checked against `agy` 1.5.29; not read-only | `agents::antigravity::tests`, `only_antigravity_may_write_files`, `an_agent_that_may_write_files_is_reported`, Vitest `disk-read-warning.svelte.test.ts` |
 | Read-only policy + hook | ✅ | tests `policy::*`, `cli::crochet_de_politique`, `doctor --live` on fake CLI |
 | Report, decisions, action items, suggested speakers, drafts | ✅ on fake CLI | acceptance §7.3 |
 | Correlation (off / on demand / auto, exclusions, versions) | ✅ on fake CLI | acceptance §7.3 + `exclusions_et_confidentialite` |
@@ -280,7 +281,7 @@ On a Mac, for the e2e tests: `cd app/ui && npx playwright install chromium` once
 ### P0 — Phase 0 on a Mac (details in `docs/spikes.md`)
 
 Status on 30 November 2026, from the maintainer's runs on a Mac: S1 passes with Teams and Slack
-(Zoom still to do), S3 with Claude Code (Codex still to do), S4 passes, S2 is mostly fine
+(Zoom still to do), S3 with Claude Code (Codex validated live later, D-007), S4 passes, S2 is mostly fine
 (latency and French/English mixing are not right yet). S5 was measured on 4 December 2026: 35 MB
 at idle once windows are created on demand and destroyed when left hidden (174 MB before, 939 MB
 after a day of meetings). The list below keeps what each spike covers.
@@ -293,7 +294,7 @@ after a day of meetings). The list below keeps what each spike covers.
 4. **S2**: French transcription quality and latency (< 1 s per sentence).
 5. **S3**: `steno doctor --live` with the real Claude Code then Codex:
    - are the account's connectors available in `-p`?
-   - are the Codex options (`-c mcp_servers={}`, `exec resume`) valid? Codex stays "experimental" in Settings until they are; once verified, switch `Codex::support` to `Support::Supported` and record the version in `docs/adapters.md`.
+   - are the Codex options (`-c mcp_servers={}`, `exec resume`) valid? Answered by the maintainer's live run on 2026-12-11: Codex is supported (D-007, `Codex::support`).
 6. ~~**S5**~~: idle RAM < 120 MB, passed (35 MB). Models are loaded on `start` and released on `stop`; `STENO_PRELOAD_MODELS=1` preloads them. Still to look at: webview growth over a day, memory the sidecar and the core keep after a meeting (`docs/spikes.md`).
 
 ### P1 — App checks on macOS
@@ -305,7 +306,7 @@ after a day of meetings). The list below keeps what each spike covers.
 - Signing: `make install` signs with the local identity "Steno Local Signing 2" (scripts/local-signing.sh); the signing requirement (identifier + certificate) is stable, so TCC permissions survive from one build to the next. When signed ad hoc, the app lost them on every build. The key is imported without pre-authorizing `codesign` (macOS asks at each signing: any app signed with it would get Sténo's permissions); the older "Steno Local Signing" identity, which `codesign` could use silently, is deleted at the next install along with its TCC grants (`tccutil reset All app.getsteno.steno`). Not tested on a Mac yet.
 - Audio feedback when a command is detected (`afplay`): must never be injected into the Teams audio.
 
-**Local AI for the summaries (#507, experimental)**: `local` adapter and `steno-llm` helper
+**Local AI for the summaries (#507, supported in 1.0 by D-007)**: `local` adapter and `steno-llm` helper
 (llama.cpp), catalogue of downloadable models (`agent/local-models.json`, checksum verified),
 capability gating (`agent_capabilities`: greyed-out buttons with their reason, API refusal
 `Unavailable` / HTTP 409, voice commands refused, native menu), doctor estimate. Verified on
@@ -315,8 +316,8 @@ hardened runtime with `Steno.entitlements` as it is, the 3B model downloads from
 with its checksum checked, and the 45-min daily is summarized in 0.8 min (about 1,140 tokens/s
 read, 69 written, 1.9 GB peak `footprint`, little CPU): `docs/local-model.md`, "Apple Silicon".
 The helper no longer writes llama.cpp's Metal start-up log (about 50 lines) to stderr, which the
-core keeps in its errors. Still to check: app responsiveness while a summary runs, on a base
-M1 / M2 and with the 8B default model; whether the local AI stays "experimental" in 1.0.
+core keeps in its errors. Not measured yet (they do not change the 1.0 level): app responsiveness
+while a summary runs, a base M1 / M2, and the 8B default model.
 Confidential meetings and projects (D-001): summary by the local AI only, setting
 `privacy.confidential_local_summary` (on by default), local-only runs checked on the resolved
 adapter right before they start (`confidential_meeting_summary_is_local_only`,
@@ -326,7 +327,7 @@ adapter right before they start (`confidential_meeting_summary_is_local_only`,
 - Wake word: tune the verbs and variants on real Parakeet transcripts, and run through the voice test on the Voice screen on a Mac.
 - Diarization: matching speaker turns to `them` segments, suggested renaming (« Marie ? ») to validate in the UI.
 - Prompts (`crates/steno-core/src/prompts.rs`, `agent/playbooks/`): to adjust on real answers (`TL;DR` format, final JSON block of the report and of the correlation).
-- `codex`, `gemini`, `opencode`: check the options on the installed versions, then update `docs/adapters.md`. If a CLI can block MCP tools by pattern, set `tool_deny_list: true` and translate the policy.
+- `gemini`, `opencode`, `grok`, `antigravity` (experimental, D-007 and D-008): check the options on the installed versions, then update `docs/adapters.md`. If a CLI can block MCP tools by pattern, set `tool_deny_list: true` and translate the policy.
 - ~~Pause / resume listening~~: done (`pause_meeting` / `resume_meeting`, `LiveState.state = "paused"`).
 - ~~Clicking a notification → open the answer; "last 5 answers" in the native menu~~: done (`notify.rs`, `tray.rs`).
 

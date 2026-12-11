@@ -922,8 +922,12 @@ test('assistant de premier lancement', async ({ page }) => {
   await expect(warning).toHaveCount(0);
   await agents.getByText('Codex', { exact: true }).click();
   await expect(warning).toContainText('cet agent peut lire les fichiers de votre ordinateur');
+  // D-008: Antigravity may write files despite the read-only settings: a second warning.
+  await agents.getByText('Antigravity', { exact: true }).click();
+  await expect(page.locator('[data-write-warning]')).toContainText('Antigravity : cet agent peut écrire des fichiers sur votre ordinateur');
   await agents.getByText('Claude Code', { exact: true }).click();
   await expect(warning).toHaveCount(0);
+  await expect(page.locator('[data-write-warning]')).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Choisir les modèles plus tard dans Réglages' })).toBeVisible();
   await page.getByRole('button', { name: 'Tester l’agent' }).click();
   await expect(page.getByText(/a répondu « OK »/)).toBeVisible();
@@ -1787,9 +1791,9 @@ test.describe('IA locale (comptes rendus seulement)', () => {
     // Catalogue: size, memory and what this machine can run; nothing downloaded beforehand.
     const local = page.locator('[data-section="local-models"]');
     await expect(local.locator('[data-model]')).toHaveCount(4);
-    // Experimental: said next to the section title and in a one-line note.
-    await expect(page.locator('#local-ai [data-experimental]')).toHaveText('Expérimental');
-    await expect(local.locator('[data-experimental-note]')).toContainText('pas encore mesurée');
+    // Supported for the summaries in 1.0 (D-007): no « Expérimental » label or note.
+    await expect(page.locator('#local-ai [data-experimental]')).toHaveCount(0);
+    await expect(local.locator('[data-experimental-note]')).toHaveCount(0);
     await expect(local.locator('[data-family]')).toHaveText(['Famille A', 'Famille B']);
     const balanced = local.locator('[data-model="moyen-8b"]');
     await expect(balanced).toContainText('5,2 Go à télécharger');

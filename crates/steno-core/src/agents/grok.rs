@@ -129,6 +129,7 @@ impl AgentAdapter for Grok {
             tool_deny_list: false,
             extra_dirs: false,
             reads_any_file: true,
+            may_write_files: false,
         }
     }
     fn efforts(&self) -> Vec<&'static str> {

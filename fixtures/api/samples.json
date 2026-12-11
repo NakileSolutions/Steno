@@ -79,6 +79,7 @@
     {
       "capabilities": {
         "extra_dirs": false,
+        "may_write_files": false,
         "read_only_files": false,
         "reads_any_file": false,
         "resume_session": false,
@@ -99,6 +100,7 @@
     {
       "capabilities": {
         "extra_dirs": false,
+        "may_write_files": false,
         "read_only_files": false,
         "reads_any_file": false,
         "resume_session": false,
@@ -119,6 +121,7 @@
     {
       "capabilities": {
         "extra_dirs": false,
+        "may_write_files": false,
         "read_only_files": false,
         "reads_any_file": false,
         "resume_session": false,
@@ -139,6 +142,7 @@
     {
       "capabilities": {
         "extra_dirs": false,
+        "may_write_files": false,
         "read_only_files": false,
         "reads_any_file": false,
         "resume_session": false,

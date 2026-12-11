@@ -422,6 +422,8 @@ export type AgentInfo = {
     extra_dirs: boolean;
     /** Sténo ne limite pas les fichiers lus par cet agent : un avertissement s’affiche quand on le choisit. */
     reads_any_file: boolean;
+    /** L’agent peut écrire des fichiers malgré la lecture seule demandée par Sténo (D-008) : avertissement, sans blocage. */
+    may_write_files: boolean;
   };
   /** Niveaux de réflexion acceptés par le CLI (ex. low…max) ; vide = non réglable. */
   efforts: string[];

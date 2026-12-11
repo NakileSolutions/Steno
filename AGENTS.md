@@ -84,9 +84,11 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
    internal tool names, no personal paths, no keys, no tokens. Screenshots, fixtures, tests
    and examples use an **entirely made-up** world. Review your diffs with that in mind.
 2. **Sténo never publishes anything.** The user's agent only reads (`policy/`,
-   `agent/policy.toml`, the `policy-hook` command). Any change that weakens this policy
-   (tool allowlist, MCP denials, call budget, readable repositories) must be explicitly
-   requested and tested.
+   `agent/policy.toml`, the `policy-hook` command). **Exception, for Antigravity only** (experimental,
+   1.5.29): it can write files on the computer although Sténo asks for read-only, the interface and
+   `steno doctor` warn when it is chosen, and no other agent is exempt (`docs/decisions.md`, D-008).
+   Any change that weakens this policy (tool allowlist, MCP denials, call budget, readable
+   repositories) must be explicitly requested and tested.
 3. **Audio never leaves the computer**; no telemetry, no Sténo server. Only text is sent, and only
    to the agent the user picked. A confidential meeting or project makes **no AI call that leaves
    the computer** (only the local model may summarize it: `docs/decisions.md`, D-001).

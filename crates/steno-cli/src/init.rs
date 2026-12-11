@@ -55,6 +55,17 @@ fn disk_read_warning(lang: &str, name: &str) -> String {
     )
 }
 
+/// The warning of an agent that may write files despite Sténo's read-only settings (D-008).
+fn disk_write_warning(lang: &str, name: &str) -> String {
+    tr(
+        lang,
+        &format!(
+            "   ⚠️  {name} : cet agent peut écrire des fichiers sur votre ordinateur, et les réglages de lecture seule de Sténo ne l'en empêchent pas."
+        ),
+        &format!("   ⚠️  {name}: this agent can write files on your computer, and Sténo's read-only settings do not prevent it."),
+    )
+}
+
 /// Correlation mode named by `answer`, case ignored, `-` or a space accepted for `_`.
 fn correlation_choice(answer: &str) -> Option<CorrelationMode> {
     CorrelationMode::parse(&answer.trim().to_lowercase().replace(['-', ' '], "_"))
@@ -186,6 +197,9 @@ pub(crate) async fn run(core: &Core) -> Result<()> {
     // Non-blocking, as in Settings (D-002).
     if let Some(a) = agents.iter().find(|a| a.id == s.agent.provider && a.capabilities.reads_any_file) {
         outln!("{}", disk_read_warning(lang, &a.name))?;
+    }
+    if let Some(a) = agents.iter().find(|a| a.id == s.agent.provider && a.capabilities.may_write_files) {
+        outln!("{}", disk_write_warning(lang, &a.name))?;
     }
     if s.agent.provider == "custom" {
         s.agent.custom_command = ask(
@@ -337,6 +351,17 @@ mod tests {
         for answer in ["claud", "0", "4", "-1", "", "claude"] {
             assert_eq!(agent_choice(&AGENTS, answer), None, "{answer:?}");
         }
+    }
+
+    /// D-008: the write warning names the agent, in the wizard's language, and never asks anything.
+    #[test]
+    fn write_warning_names_the_agent_in_both_languages() {
+        let fr = disk_write_warning("fr", "Antigravity");
+        assert!(fr.contains("Antigravity : cet agent peut écrire des fichiers sur votre ordinateur"), "{fr}");
+        assert!(fr.contains("réglages de lecture seule de Sténo ne l'en empêchent pas"), "{fr}");
+        let en = disk_write_warning("en", "Antigravity");
+        assert!(en.contains("Antigravity: this agent can write files on your computer"), "{en}");
+        assert!(en.contains("Sténo's read-only settings do not prevent it"), "{en}");
     }
 
     #[test]

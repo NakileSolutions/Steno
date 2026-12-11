@@ -90,8 +90,8 @@ propose un message à coller dans le chat de l'appel. Détails dans
   listes, donne plus de poids à vos notes et cite sous « Mes notes » le passage auquel chacune se
   rapporte. Les notes tapées pendant un aparté n'y figurent pas. Elles sont dans les exports
   Markdown et PDF, les fichiers `.steno` (avec la transcription) et la recherche.
-- **IA locale pour les comptes rendus** (facultative, **expérimentale** : la qualité des comptes
-  rendus n'est pas encore mesurée, et le modèle par défaut peut changer) : un modèle qui tourne
+- **IA locale pour les comptes rendus** (facultative, prise en charge en 1.0 ; les mesures sont dans
+  [`docs/local-model.md`](docs/local-model.md)) : un modèle qui tourne
   sur votre ordinateur rédige les comptes rendus, sans connexion ni abonnement. Réglages → Agent IA
   → IA locale propose un catalogue de modèles (rapide, équilibré, meilleure qualité) avec leur
   taille de téléchargement, la mémoire nécessaire, leurs langues et leur licence, et ceux que
@@ -276,9 +276,11 @@ propose un message à coller dans le chat de l'appel. Détails dans
 - Au moins un CLI d'agent installé et connecté : `claude`, `codex`, `gemini`, `opencode`…
   Utiliser Claude ou ChatGPT dans le navigateur ou leur application ne suffit pas : voir
   [Jamais utilisé Claude Code ni Codex ?](#jamais-utilisé-claude-code-ni-codex-).
-  Seul Claude Code est vérifié de bout en bout sur une vraie installation ; les autres agents
-  sont marqués « Expérimental » dans les Réglages, et leur lecture seule n'est pas garantie
-  ([`docs/adapters.md`](docs/adapters.md)).
+  Claude Code et Codex sont pris en charge : vérifiés de bout en bout sur une vraie installation.
+  Gemini CLI, OpenCode et Grok Build sont marqués « Expérimental » dans les Réglages, et leur
+  lecture seule n'est pas garantie. Antigravity est expérimental aussi, et **peut écrire des
+  fichiers** sur votre ordinateur malgré les réglages de lecture seule de Sténo : Sténo vous
+  prévient quand vous le choisissez ([`docs/adapters.md`](docs/adapters.md)).
 - Environ 2 Go d'espace disque pour les modèles audio.
 - IA locale facultative pour les comptes rendus : 2 à 8 Go de plus pour le modèle téléchargé,
   et 8 à 18 Go de mémoire selon le modèle. Un Mac Apple Silicon rédige un compte rendu en
@@ -641,7 +643,8 @@ consentement sont partagés quand le fichier les contient. Toutes les règles :
   compte pour vous, utilisez Claude Code (et l'IA locale pour les comptes rendus) : voir
   [`SECURITY.md`](SECURITY.md) (en anglais). Sténo affiche un avertissement quand vous choisissez
   l’un de ces agents, ou Gemini CLI, dont il ne limite pas non plus les lectures ; le choix n’est
-  jamais bloqué.
+  jamais bloqué. Antigravity peut aussi écrire des fichiers sur votre ordinateur, malgré les
+  réglages de lecture seule de Sténo : Sténo vous en prévient quand vous le choisissez.
 - **Réunions exclues** (Réglages → Confidentialité) : une réunion dont le titre contient l'un de
   ces mots est quand même transcrite, mais rendue confidentielle, jamais envoyée à une IA qui
   quitte l'ordinateur. Le titre

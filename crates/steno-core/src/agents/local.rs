@@ -132,7 +132,8 @@ impl AgentAdapter for Local {
         "IA locale (comptes rendus)"
     }
     fn support(&self) -> Support {
-        Support::Experimental
+        // Supported for the summaries in 1.0 (D-007).
+        Support::Supported
     }
     async fn detect(&self) -> Detection {
         let helper = local_model::helper();
@@ -158,6 +159,7 @@ impl AgentAdapter for Local {
             tool_deny_list: false,
             extra_dirs: false,
             reads_any_file: false,
+            may_write_files: false,
         }
     }
     async fn list_models(&self) -> Result<Vec<ModelInfo>> {

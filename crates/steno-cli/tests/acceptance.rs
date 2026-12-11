@@ -1125,8 +1125,8 @@ async fn codex_agent_runs_read_only_with_its_model_and_effort() {
     let agents = c.detect_agents().await;
     let codex = agents.iter().find(|a| a.id == "codex").unwrap();
     assert!(codex.installed, "{codex:?}");
-    // Not "supported" until spike S3 has been run with the real CLI (docs/adapters.md).
-    assert_eq!(codex.support, steno_core::agents::Support::Experimental);
+    // Supported in 1.0 (D-007, docs/adapters.md).
+    assert_eq!(codex.support, steno_core::agents::Support::Supported);
     let models: Vec<String> = c.list_models("codex").await.unwrap().into_iter().map(|m| m.id).collect();
     assert_eq!(models, ["gpt-x", "gpt-y"]);
 

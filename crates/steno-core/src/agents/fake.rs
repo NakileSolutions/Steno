@@ -4,6 +4,7 @@
 use super::*;
 use crate::core::Core;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 use tokio::sync::oneshot;
 
@@ -58,6 +59,8 @@ struct FakeAdapter {
     /// Answers even after it was cancelled.
     deaf: bool,
     resume: bool,
+    /// Reported as able to write files (`Capabilities::may_write_files`).
+    may_write: AtomicBool,
     prepare: Mutex<Option<Prepare>>,
     /// What `detect` reports; installed by default.
     detection: Mutex<Option<Detection>>,
@@ -99,6 +102,7 @@ impl FakeAgent {
             runs: tx,
             deaf,
             resume,
+            may_write: AtomicBool::new(false),
             prepare: Mutex::default(),
             detection: Mutex::default(),
             detect_delay: Mutex::default(),
@@ -115,6 +119,11 @@ impl FakeAgent {
     /// How long the agent's detection takes from now on.
     pub(crate) fn set_detect_delay(&self, delay: Duration) {
         *self.adapter.detect_delay.lock().unwrap() = delay;
+    }
+
+    /// Whether the agent reports that it can write files, from now on (the D-008 warning).
+    pub(crate) fn set_may_write_files(&self, on: bool) {
+        self.adapter.may_write.store(on, Ordering::Relaxed);
     }
 
     /// The adapter, as `adapter_for` returns it.
@@ -166,6 +175,7 @@ impl AgentAdapter for FakeAdapter {
             tool_deny_list: true,
             extra_dirs: true,
             reads_any_file: false,
+            may_write_files: self.may_write.load(Ordering::Relaxed),
         }
     }
     async fn list_mcp(&self) -> Result<Vec<McpServer>> {

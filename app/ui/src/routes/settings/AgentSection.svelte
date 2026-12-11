@@ -106,7 +106,11 @@
         <strong>{agentName(a.id, agents)}</strong>
         <span
           class="badge {SUPPORT[a.support]?.[1] ?? ''}"
-          title={a.support === 'experimental' && a.id !== 'local' ? t('Pas encore vérifié de bout en bout avec une vraie installation de ce CLI : sa lecture seule n’est pas garantie') : undefined}
+          title={a.capabilities.may_write_files
+            ? t('Peut écrire des fichiers sur l’ordinateur : les réglages de lecture seule de Sténo ne l’en empêchent pas')
+            : a.support === 'experimental'
+              ? t('Pas encore vérifié de bout en bout avec une vraie installation de ce CLI : sa lecture seule n’est pas garantie')
+              : undefined}
           >{SUPPORT[a.support] ? t(SUPPORT[a.support][0]) : a.support}</span
         >
         {#if a.installed && a.error}<span class="badge err">{t('Erreur')}</span>{:else if a.installed}<span class="badge outline">{t('Installé')}</span>{:else}<span class="badge outline">{t('Non installé')}</span>{/if}

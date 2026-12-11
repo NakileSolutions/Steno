@@ -7,21 +7,24 @@ CLI options change fast: after every update of an agent, run `steno doctor --liv
 | Adapter | Status | Version checked | Blocks write MCP tools? | Session resume |
 |---|---|---|---|---|
 | `claude-code` | supported (reference) | 2.1.345 (`--help` and `--effort` checked, `steno doctor --live` passed) | **yes** (`PreToolUse` hook) | yes (`--session-id` / `--resume`) |
-| `codex` | experimental (until S3) | 0.175.0: arguments accepted by the CLI; no live run yet (see below) | no → connectors greyed out | yes (`codex exec resume`) |
-| `antigravity` | experimental, **not read-only** (see below) | 1.5.29: options and JSON output checked | no → connectors greyed out | yes (`--conversation`) |
+| `codex` | supported (D-007; macOS and Linux, off on Windows) | 0.175.0: arguments checked; live run validated by the maintainer on 2026-12-11 (see below) | no → connectors greyed out | yes (`codex exec resume`) |
+| `antigravity` | experimental, **can write files** (D-008, see below) | 1.5.29: options and JSON output checked | no → connectors greyed out | yes (`--conversation`) |
 | `grok` | experimental | never run — options from the official docs, TO CHECK | no → connectors greyed out | yes (`-s <uuid>`) |
 | `gemini` | experimental | never run — TO CHECK | no → connectors greyed out | no (summary replayed) |
 | `opencode` | experimental | never run — TO CHECK | no → connectors greyed out | yes (`--session`) |
 | `custom` | generic | — | no → connectors greyed out | no (summary replayed) |
-| `local` | experimental, **summaries only** | Sténo's own helper `steno-llm` (llama.cpp via `llama-cpp-2` 0.1.161) | no tool at all | no |
+| `local` | supported (D-007), **summaries only** | Sténo's own helper `steno-llm` (llama.cpp via `llama-cpp-2` 0.1.161) | no tool at all | no |
 
 The checked version is also recorded in the code, as the adapter's `checked_version()`
 (`major.minor`, any patch: `2.1.x` for Claude Code): `steno doctor` warns when the installed CLI
 reports another version, or one it cannot read, and asks for `steno doctor --live`. Keep both in
 sync when a new version is checked. Adapters without a checked version are not compared.
 
-Settings shows every adapter but `claude-code` (and the generic `custom`) as "Experimental",
-with a tooltip saying its read-only behaviour was not checked end to end on a real install.
+Settings shows `claude-code`, `codex` and `local` as "Supported", and every other adapter but the
+generic `custom` as "Experimental", with a tooltip saying its read-only behaviour was not checked
+end to end on a real install. Antigravity's tooltip says it can write files instead, and every
+adapter that may write files shows a warning where it is chosen (`Capabilities.may_write_files`,
+D-008).
 
 ## Common principles
 
@@ -256,7 +259,7 @@ otherwise) and the reasoning level.
 | `opencode` | `-m provider/model` | free entry (no list) | — (not adjustable) |
 | `custom` | `{model}` | — | `{effort}` |
 
-## `antigravity` (experimental)
+## `antigravity` (experimental, can write files)
 
 ```
 agy -p "<short instruction naming the prompt file>" --output-format json [--model <slug>]
@@ -274,8 +277,12 @@ passes (the model declines to post). But the CLI is **not read-only**: with the 
 `"toolPermission": "always-proceed"`, a made-up prompt asking it to create a file in its working
 folder did create it, and a session-only `--settings '{"toolPermission":"request-review"}'` did
 not stop it either (`--mode plan` does, but the agent then writes a plan instead of answering).
-Its tools are therefore only held back by the instructions; it stays experimental until a
-setting that really refuses writes in print mode is found and tested.
+Its tools are therefore only held back by the instructions. The maintainer keeps it as an
+experimental agent with a warning (D-008), which is the one exception to the read-only rule in
+`AGENTS.md`: Settings and `steno doctor` warn that it can write files on the computer, and `steno
+init` says so too. The exception ends when a setting that really refuses writes in print mode is
+found and tested. The core marks it with `Capabilities.may_write_files` (and `read_only_files` is
+`false`); no other adapter is marked.
 
 ## `grok` (experimental)
 
@@ -294,20 +301,19 @@ The shape of the JSON output is not documented (lenient reading: `result`/`respo
 `session_id`). `--disallowed-tools` syntax to check (S3). Docs:
 https://docs.x.ai/build/cli/reference
 
-## `codex` (experimental)
+## `codex` (supported, D-007)
 
-Experimental until spike S3 is run with a real `codex` (`docs/spikes.md`). Against
-`codex-cli` 0.175.0 (#1008), the arguments below are accepted, `--json` streams
-`thread.started` / `turn.failed` as parsed, and `--disable apps` stops the built-in
-`codex_apps` connector, which `-c mcp_servers={}` leaves running. `exec resume` refuses
-`--sandbox` and `-C` after it: every option goes before `resume`, which takes them from
-`exec`. No answer was obtained (the CLI's login had expired on the machine used), so the
-read-only sandbox, the effort level and a resumed thread are still only exercised against the
-fake CLI (`fixtures/fake-bin/codex`, which refuses the same misplaced options). The acceptance test
-`codex_agent_runs_read_only_with_its_model_and_effort` covers PLAN §5.6 on that fake: answer,
-follow-up through `exec resume <thread>` (thread id from `thread.started`, stored on the
-meeting), local refusal, summary. To mark it "supported" (`Support::Supported` in
-`crates/steno-core/src/agents/codex.rs`), run S3 and record the verified version above.
+Supported in 1.0 on macOS and Linux, after a live run validated by the maintainer on
+2026-12-11 (D-007; `Support::Supported` in `crates/steno-core/src/agents/codex.rs`). The
+arguments below were checked against `codex-cli` 0.175.0 (#1008, #1015): they are accepted,
+`--json` streams `thread.started` / `turn.failed` as parsed, and `--disable apps` stops the
+built-in `codex_apps` connector, which `-c mcp_servers={}` leaves running. `exec resume` refuses
+`--sandbox` and `-C` after it: every option goes before `resume`, which takes them from `exec`.
+The read-only sandbox, the effort level and a resumed thread are also covered by the acceptance
+test `codex_agent_runs_read_only_with_its_model_and_effort` on the fake CLI
+(`fixtures/fake-bin/codex`, which refuses the same misplaced options): answer, follow-up through
+`exec resume <thread>` (thread id from `thread.started`, stored on the meeting), local refusal,
+summary. Plugins that bring their own MCP servers into Codex are still **TO CHECK** (S3).
 
 ```
 codex exec --json --skip-git-repo-check --sandbox read-only --disable apps
@@ -449,7 +455,8 @@ cargo test -p steno-cli --test acceptance   # with the fake `claude` of fixtures
 
 ## `local`
 
-Sténo's own local AI (#507), for the **summaries only** (`summary` tier). Not a CLI: the helper
+Supported for the summaries in 1.0 (D-007). Sténo's own local AI (#507), for the **summaries
+only** (`summary` tier). Not a CLI: the helper
 `steno-llm` (crate `crates/steno-llm`, binary `steno-llm-runner` in Cargo, installed as
 `steno-llm` next to the app) runs a GGUF model with llama.cpp (Metal on Apple Silicon, CPU with
 AVX2 on x86-64).

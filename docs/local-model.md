@@ -1,7 +1,9 @@
 # Local AI for the summaries: pipeline and evaluation
 
 Issue #507. The local AI (`local` agent, helper `steno-llm`, llama.cpp) only writes meeting
-summaries. This page describes how a summary is written and how the models of the catalogue
+summaries. It is supported for the summaries in 1.0 (D-007, `docs/decisions.md`); the models and
+chips that are not measured yet are said where the measurements are. This page describes how a
+summary is written and how the models of the catalogue
 (`agent/local-models.json`) are measured. The numbers below are published in the catalogue
 (`quality`) and shown in Settings → AI agent → Local AI.
 

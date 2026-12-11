@@ -642,6 +642,9 @@ pub(crate) async fn agent_items(inner: &Inner, s: &Settings) -> Vec<DoctorItem> 
             continue;
         };
         v.push(agent_item(&name, a.display_name(), a.checked_version(), a.detect().await));
+        if a.capabilities().may_write_files {
+            v.push(may_write_files_item(&name, a.display_name(), s.lang()));
+        }
         if cfg!(windows) && a.id() == "claude-code" && !v.iter().any(|i| i.name == crate::agents::GIT_BASH_ROW) {
             v.push(crate::agents::git_bash_item(s.lang()));
         }
@@ -905,6 +908,23 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
     let lang = s.lang();
     let tr = |t: &str| crate::i18n_messages::localize(lang, t);
     v.into_iter().map(|i| DoctorItem { name: tr(&i.name), message: tr(&i.message), fix: i.fix.as_deref().map(tr), ..i }).collect()
+}
+
+/// The warning on the row of an agent that may write files despite Sténo's read-only settings
+/// (D-008): the one the interface shows where the agent is chosen. It never blocks.
+pub(crate) fn may_write_files_item(row: &str, name: &str, lang: &str) -> DoctorItem {
+    let tr = |fr: &str, en: &str| crate::i18n::tr(lang, fr, en);
+    let message = tr(
+        &format!(
+            "{name} : cet agent peut écrire des fichiers sur votre ordinateur, et les réglages de lecture seule de Sténo ne l'en empêchent pas."
+        ),
+        &format!("{name}: this agent can write files on your computer, and Sténo's read-only settings do not prevent it."),
+    );
+    let fix = tr(
+        "Réglages → Agent IA : choisir Claude Code ou Codex si ses fichiers ne doivent pas être écrits.",
+        "Settings → AI agent: choose Claude Code or Codex if its files must not be written.",
+    );
+    item(row, "warn", message, Some(fix.as_str()))
 }
 
 /// The agent CLI's row: ok with its version only when it is installed and its `--version`
@@ -1267,6 +1287,30 @@ mod tests {
         // Same agent everywhere: a single row, as before.
         uses(&core, |a| a.tiers.summary.agent = String::new());
         assert_eq!(agent_rows(&agent_items(&core.inner, &core.settings()).await), [("Agent IA".to_string(), "ok".to_string())]);
+    }
+
+    /// D-008: an agent that may write files gets a warning on its row when it is in use, in the
+    /// settings' language; an agent that cannot write gets none.
+    #[tokio::test]
+    async fn an_agent_that_may_write_files_is_reported() {
+        for lang in ["fr", "en"] {
+            let core = core_in(lang);
+            let writer = fake();
+            writer.set_may_write_files(true);
+            uses(&core, |a| a.provider = writer.id.clone());
+            let items = agent_items(&core.inner, &core.settings()).await;
+            let warnings: Vec<_> =
+                items.iter().filter(|i| i.message.contains("écrire des fichiers") || i.message.contains("write files")).collect();
+            assert_eq!(warnings.len(), 1, "{lang}: {items:?}");
+            assert_eq!(warnings[0].status, "warn");
+            assert_eq!(warnings[0].name, if lang == "en" { "AI agent" } else { "Agent IA" });
+            assert!(warnings[0].fix.is_some(), "{lang}");
+        }
+        let quiet = fake();
+        let core = core_in("fr");
+        uses(&core, |a| a.provider = quiet.id.clone());
+        let items = agent_items(&core.inner, &core.settings()).await;
+        assert!(items.iter().all(|i| !i.message.contains("écrire des fichiers")), "{items:?}");
     }
 
     /// An agent that only a project chooses is checked too, and named with the project; a

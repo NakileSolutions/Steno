@@ -743,11 +743,13 @@ pub struct RunTrace { pub run_dir: PathBuf,                      // runs/<meetin
 pub struct Capabilities {
     pub resume_session: bool,   // resumes a session by id
     pub stream_json: bool,      // usable event output
-    pub read_only_files: bool,  // the agent cannot write files
+    pub read_only_files: bool,  // the agent cannot write files (false: Antigravity, D-008)
     pub tool_deny_list: bool,   // can deny MCP tools by pattern -> connectors can be enabled
     pub extra_dirs: bool,       // can read folders outside the current folder
     pub reads_any_file: bool,   // Sténo does not limit what it reads, Sténo's own data included
                                 // -> warning where it is chosen, never a refusal (D-002)
+    pub may_write_files: bool,  // writes files although Sténo asks for read-only (Antigravity only)
+                                // -> warning where it is chosen, never a refusal (D-008)
 }
 
 pub struct RunRequest {
@@ -1320,7 +1322,8 @@ type AgentInfo = { id: string; name: string; support: "supported" | "experimenta
   installed: boolean; version: string | null; error: string | null;
   capabilities: { resume_session: boolean; stream_json: boolean; read_only_files: boolean;
                   tool_deny_list: boolean; extra_dirs: boolean;
-                  reads_any_file: boolean };  /* true: the UI warns where the agent is chosen (D-002) */
+                  reads_any_file: boolean;    /* true: the UI warns where the agent is chosen (D-002) */
+                  may_write_files: boolean }; /* true: the UI warns where the agent is chosen (D-008) */
   efforts: string[];        /* reasoning levels the CLI accepts (e.g. low…max); empty = not adjustable */
   lists_models: boolean };  /* true: `list_models` asks the CLI; false: suggestions + free input */
 type ModelInfo = { id: string; name: string; note: string | null };

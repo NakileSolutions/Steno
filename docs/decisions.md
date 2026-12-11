@@ -245,3 +245,141 @@ established enough for SignPath Foundation.
 ### Related
 
 Issues #946, #959, #971; `docs/spikes.md`, S6. Decided by the maintainer.
+
+---
+
+## D-006 — Sténo 1.0 supports macOS and Linux; Windows stays a preview and does not block 1.0
+
+- **Date**: 2026-12-11
+- **Status**: implemented (#1022)
+
+### Context
+
+Issue #1010 tracks what 1.0 still needs. Windows is not run on a real machine yet, and D-005 made
+its installer an unsigned preview. The real-Mac checks of #1005 (install, updates, capture devices
+and app flows) and #1006 (transcription latency, French and English mixing) were run by the
+maintainer and pass. Paid code signing is not planned (D-005).
+
+### Decision
+
+1. Sténo 1.0 supports **macOS and Linux** (Debian and Ubuntu, as in the README).
+2. Windows stays a **preview** (D-005). It does not block 1.0: the Windows issues listed in #1010
+   (#946, #958, #961, #963, #968, #971) are not 1.0 gates.
+3. No paid code signing. macOS keeps the install from the signed `SHA256SUMS` and the local
+   signing identity; Linux keeps the `.deb` and the same signature chain. #959 stays postponed.
+
+### Consequences
+
+- No code change. The answer to « Windows? » in `README.md` and `README.fr.md` (not supported yet)
+  stays true for 1.0.
+- The release candidate and `1.0.0` follow `RELEASING.md` as #1010 says; this entry does not
+  change any version number.
+
+### Related
+
+Issues #1010, #1005, #1006, #946, #958, #959, #961, #963, #968, #971; D-005. Decided by the
+maintainer.
+
+---
+
+## D-007 — The local AI for the summaries and Codex are supported in 1.0; Gemini CLI, OpenCode and Grok Build stay experimental
+
+- **Date**: 2026-12-11
+- **Status**: implemented (#1022)
+- **Replaces**: the « experimental » status of the local AI (the `local` adapter, its Settings
+  section and badge, and `README.md` / `README.fr.md`, `docs/adapters.md`, `docs/HANDOFF.md`,
+  `docs/local-model.md`) and of Codex (`Codex::support` and the matching texts of the same files).
+
+### Context
+
+Two 1.0 checks of #1010 decide support levels. The local AI (#1007) is the only engine allowed to
+summarize a confidential meeting (D-001). #1014 ran it on an Apple M4 Max with Metal and the
+installed app's hardened runtime: the 45-minute daily is summarized in 0.8 min, and the helper
+needs no extra entitlement. The agent CLIs (#1008) were checked by #1015: Claude Code was already
+supported; Codex 0.175.0 had broken follow-up questions, which were fixed, and the maintainer then
+validated it live. Gemini CLI, OpenCode and Grok Build have never run on a real install.
+
+### Decision
+
+1. The **local AI** (`local`, `steno-llm`) is **supported** for the summaries in 1.0. Its
+   « Expérimental » label, note and wording are removed from Settings and the documentation.
+2. **Codex** is **supported** in 1.0, as Claude Code is, on macOS and Linux. Off on Windows, as
+   before (`docs/adapters.md`).
+3. **Claude Code** stays supported.
+4. **Gemini CLI, OpenCode and Grok Build** stay **experimental**, and Settings says so.
+5. **Antigravity** stays experimental; its exception to the read-only rule is in D-008.
+
+### Consequences
+
+- `crates/steno-core/src/agents/local.rs` and `codex.rs` report `Support::Supported`; the
+  acceptance test that pinned Codex as experimental is updated.
+- Settings shows « Supporté » for Codex and the local AI, and the local AI section has no badge.
+  Onboarding follows the same statuses.
+- `README.md`, `README.fr.md`, `docs/adapters.md`, `docs/HANDOFF.md`, `docs/spikes.md` (S3) and
+  `docs/local-model.md` say the same.
+- Still not measured, and kept as such in `docs/local-model.md`: the 8B and 14B models, base M1
+  and M2 chips, and the app's responsiveness while a summary runs. They do not change the level.
+
+### Related
+
+Issues #1007, #1008, #1010; pull requests #1014 (local AI on a Mac) and #1015 (agent CLIs).
+D-001 (confidential summaries by the local model). Decided by the maintainer.
+
+---
+
+## D-008 — Antigravity stays experimental although it can write files on the computer
+
+- **Date**: 2026-12-11
+- **Status**: implemented (#1022)
+- **Replaces**: for Antigravity only, rule 2 of `AGENTS.md` ("The user's agent only reads"), the
+  Antigravity row of the "agent only reads" table of `SECURITY.md`, and the read-only statement
+  for `antigravity` in `docs/adapters.md`.
+
+### Context
+
+Antigravity (`agy`) has been experimental since its adapter was written. #1015 checked it on
+version 1.5.29. With the user's setting `"toolPermission": "always-proceed"`,
+a made-up prompt asking it to create a file did create it, in its working folder; whether it can
+write elsewhere was not tested. `--settings '{"toolPermission":"request-review"}'` did not stop it.
+`--mode plan` blocks the write, but the agent then writes a plan instead of answering. No option
+found makes it read-only in print mode, which is the only mode Sténo uses. Rule 2 of `AGENTS.md`
+says the user's agent only reads, and that any weakening must be explicitly requested. The
+maintainer chose to keep Antigravity, labelled experimental, knowing this (2026-12-11).
+
+### Decision
+
+1. **An exception to rule 2, for one agent.** Antigravity is kept as an experimental agent, although
+   it can write files on the computer despite Sténo's read-only settings. It is the only agent
+   concerned. The read-only policy of every other agent is unchanged, and so are its tests.
+2. Sténo does not block Antigravity, as D-002 does not block agents that read the whole disk. When
+   it is chosen, the interface shows a warning that it can write files on the computer and that
+   Sténo's read-only settings do not prevent it. The warning does not block and asks for no
+   confirmation.
+3. `steno doctor` reports the same warning on the agent's row, and `steno init` shows it when
+   Antigravity is chosen.
+4. The core says which agent may write (`Capabilities.may_write_files`), as it says which agents
+   read everything (`reads_any_file`, D-002). Antigravity's `read_only_files` is now `false`.
+5. The exception ends when a setting that really refuses writes in print mode is found and tested,
+   or when the maintainer decides otherwise.
+6. D-001 and D-002 are unchanged: Antigravity is a cloud agent, so it is not used for a
+   confidential meeting or project (D-001), and its reads are those D-002 describes.
+
+### Consequences
+
+- `AGENTS.md`, rule 2, states the exception in its own text.
+- `SECURITY.md` ("The agent only reads"), `README.md`, `README.fr.md`, `docs/adapters.md` and
+  `docs/HANDOFF.md` say what Antigravity does.
+- Code: `Capabilities.may_write_files` (new, `false` for every adapter but Antigravity), shown by
+  the interface where the agent is chosen (`DiskReadWarning.svelte`), by `steno doctor` and by
+  `steno init`; `docs/contracts.md` lists the field.
+- Tests: the core (`only_antigravity_may_write_files`), `steno doctor`
+  (`an_agent_that_may_write_files_is_reported`), `steno init`
+  (`write_warning_names_the_agent_in_both_languages`), Vitest (`disk-read-warning.svelte.test.ts`),
+  Playwright (the onboarding agent step).
+- A user who wants no written files from an agent in their repositories or data folder chooses
+  Claude Code or Codex for that use.
+
+### Related
+
+Issues #1008, #1010; pull request #1015 (the check). D-002 (agents that read the whole disk) and
+D-001. Decided by the maintainer.

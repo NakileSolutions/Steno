@@ -1,4 +1,5 @@
-//! Adaptateur Antigravity CLI (`agy -p`), expérimental.
+//! Adaptateur Antigravity CLI (`agy -p`), expérimental. Ce CLI peut écrire des fichiers même
+//! quand Sténo le demande en lecture seule (D-008) : voir `may_write_files` et l'avertissement.
 //! Doc : <https://antigravity.google/docs/cli/reference/> et /docs/cli/headless/.
 //!
 //! - Non interactif : `agy -p "<invite>" --output-format json` → objet `{conversation_id,
@@ -13,6 +14,9 @@
 //!   commande) est refusé d'office (« soft-denied ») ; on ne passe jamais
 //!   `--dangerously-skip-permissions`. Les outils MCP ne peuvent pas être filtrés par motif :
 //!   connecteurs non activables. À VÉRIFIER (S3).
+//! - PAS en lecture seule (1.5.29, #1015) : avec `toolPermission: "always-proceed"`, un outil
+//!   d'écriture s'exécute, et `--settings '{"toolPermission":"request-review"}'` ne l'empêche pas.
+//!   Accepté par le mainteneur, avec avertissement (D-008) ; aucun autre agent n'est concerné.
 
 use super::*;
 use crate::agents::process::{ProcOutput, run_streaming};
@@ -97,10 +101,11 @@ impl AgentAdapter for Antigravity {
         Capabilities {
             resume_session: true,
             stream_json: false,
-            read_only_files: true,
+            read_only_files: false,
             tool_deny_list: false,
             extra_dirs: false,
             reads_any_file: true,
+            may_write_files: true,
         }
     }
     fn efforts(&self) -> Vec<&'static str> {

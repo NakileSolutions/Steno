@@ -440,6 +440,7 @@ impl AgentAdapter for ClaudeCode {
             tool_deny_list: true,
             extra_dirs: true,
             reads_any_file: false,
+            may_write_files: false,
         }
     }
     fn efforts(&self) -> Vec<&'static str> {

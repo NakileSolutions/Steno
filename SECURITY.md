@@ -291,7 +291,7 @@ agents, the limits on what they read and the tool-call budget are only stated in
 | Gemini CLI (experimental) | Denied by the CLI (tools that need an approval are refused in non-interactive mode) | None (refused by the same rule) | Not by Sténo: the repositories are passed with `--include-directories`, and any further limit is Gemini CLI's own | No | No, prompt only | None (no MCP server allowed) |
 | OpenCode (experimental) | Denied (`opencode.json`) | None | No: its `read`, `grep`, `glob` and `list` tools are not limited | No | No, prompt only | None (every other tool off) |
 | Grok Build (experimental) | Denied (`--disallowed-tools Edit`…) | None (`Bash` disallowed) | No: its read tools are not limited | No | No, prompt only | None (`MCPTool` disallowed) |
-| Antigravity (experimental) | Denied by the CLI (tools that need an approval are refused in non-interactive mode) | None (refused by the same rule) | No | No | No, prompt only | Not enabled by Sténo (no option turns off the servers set up in the CLI) |
+| Antigravity (experimental) | **Not denied**: version 1.5.29 wrote a file in print mode with the user's `always-proceed` setting, and `request-review` did not stop it (D-008). Sténo warns when it is chosen | Not checked | No | No | No, prompt only | Not enabled by Sténo (no option turns off the servers set up in the CLI) |
 | Custom command | Not controlled | Not controlled | No | No | No, prompt only | Not enabled by Sténo (not controlled) |
 
 - "Claude Code only" therefore applies to: the shell allowlist, the limit to the ticked
@@ -302,7 +302,8 @@ agents, the limits on what they read and the tool-call budget are only stated in
 - OpenCode runs without any shell even for the allowlisted commands: its permissions match the
   command text, so they cannot refuse `find -exec` once `find` is allowed.
 - The protections of Codex, Gemini CLI, Grok Build and Antigravity are those of their CLI, as
-  described in `docs/adapters.md`; Sténo does not check their tool calls.
+  described in `docs/adapters.md`; Sténo does not check their tool calls. For Antigravity those
+  protections did not stop a write (D-008): it is the one agent that may write files.
 - The local AI (summaries only) gets no tool, no shell, no connector and no network access.
 - Grok and Antigravity take the prompt in a mode 600 file of the run folder, not on their
   command line, where other accounts of the computer could read it.

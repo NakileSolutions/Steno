@@ -1,5 +1,7 @@
 // D-002: choosing an agent whose file reads Sténo does not limit shows a warning, wherever it is
 // chosen; Claude Code and the local AI show none. Which agents these are comes from the core.
+// D-008: an agent that may write files despite the read-only settings (Antigravity) shows a second
+// warning, and no other agent does.
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentInfo, Settings } from '../types';
@@ -45,6 +47,7 @@ afterEach(async () => {
 });
 
 const warnings = () => [...target.querySelectorAll('[data-disk-warning]')].map((e) => e.getAttribute('data-disk-warning'));
+const writeWarnings = () => [...target.querySelectorAll('[data-write-warning]')].map((e) => e.getAttribute('data-write-warning'));
 
 async function section(change: (a: Settings['agent']) => void) {
   // Reactive, as on the Settings page: a click on another agent updates the section.
@@ -80,10 +83,40 @@ describe('warning for an agent that can read the disk', () => {
   });
 });
 
+describe('warning for an agent that may write files (D-008)', () => {
+  it('shows for Antigravity, in both languages of the sentence', async () => {
+    component = mount(DiskReadWarning, { target, props: { agent: 'antigravity', agents } });
+    await settle();
+    expect(writeWarnings()).toEqual(['antigravity']);
+    expect(target.textContent).toContain('Antigravity : cet agent peut écrire des fichiers sur votre ordinateur');
+    expect(target.textContent).toContain('les réglages de lecture seule de Sténo ne l’en empêchent pas');
+  });
+
+  it.each(['codex', 'grok', 'claude-code', 'local', '', 'unknown'])('does not show for “%s”', async (agent) => {
+    component = mount(DiskReadWarning, { target, props: { agent, agents } });
+    await settle();
+    expect(writeWarnings()).toEqual([]);
+  });
+
+  it('follows the capability the core reports, not the agent’s name', async () => {
+    const limited = agents.map((a) => (a.id === 'antigravity' ? { ...a, capabilities: { ...a.capabilities, may_write_files: false } } : a));
+    component = mount(DiskReadWarning, { target, props: { agent: 'antigravity', agents: limited } });
+    await settle();
+    expect(writeWarnings()).toEqual([]);
+  });
+});
+
 describe('Settings → AI agent', () => {
   it('shows no warning with Claude Code everywhere', async () => {
     await section(() => {});
     expect(warnings()).toEqual([]);
+    expect(writeWarnings()).toEqual([]);
+  });
+
+  it('shows the write warning once, for Antigravity as the default agent', async () => {
+    await section((a) => (a.provider = 'antigravity'));
+    expect(writeWarnings()).toEqual(['antigravity']);
+    expect(warnings()).toEqual(['antigravity']);
   });
 
   it('warns once for the default agent, not again for the uses that follow it', async () => {

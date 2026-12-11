@@ -65,6 +65,10 @@ pub struct Capabilities {
     /// confidential meetings included. The interface warns when such an agent is chosen
     /// (D-002); the "agent only reads" table of `SECURITY.md` says why for each one.
     pub reads_any_file: bool,
+    /// The agent can write files on the computer although Sténo asks it to be read-only, and
+    /// nothing Sténo sets stops it (D-008). The interface and `steno doctor` warn when it is
+    /// chosen; this never blocks it.
+    pub may_write_files: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -648,6 +652,17 @@ mod tests {
     fn only_claude_code_and_the_local_ai_do_not_read_any_file() {
         let limited: Vec<&str> = ALL_IDS.into_iter().filter(|id| !adapter_for(id, "").unwrap().capabilities().reads_any_file).collect();
         assert_eq!(limited, ["claude-code", "local"]);
+    }
+
+    /// D-008: only Antigravity may write files despite Sténo's read-only settings, and it is the
+    /// only one the interface and `steno doctor` warn about for writes. Its `read_only_files` says
+    /// so too. A new adapter that can write has to be placed here.
+    #[test]
+    fn only_antigravity_may_write_files() {
+        let writing: Vec<&str> = ALL_IDS.into_iter().filter(|id| adapter_for(id, "").unwrap().capabilities().may_write_files).collect();
+        assert_eq!(writing, ["antigravity"]);
+        let caps = adapter_for("antigravity", "").unwrap().capabilities();
+        assert!(!caps.read_only_files && caps.reads_any_file);
     }
 
     /// The agents are detected all at once, not one `--version` after the other (#370), and the

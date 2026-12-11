@@ -247,10 +247,9 @@ impl AgentAdapter for Codex {
         "Codex"
     }
     fn support(&self) -> Support {
-        // Experimental until spike S3 is run with the real CLI (`-c mcp_servers={}`, `exec resume`,
-        // `-c model_reasoning_effort`): PLAN §5.6 reserves "supported" for verified adapters.
-        // Codex 0.175 accepts these arguments, but no live run was possible (`docs/adapters.md`).
-        Support::Experimental
+        // Supported in 1.0 (D-007): the maintainer ran it live (`docs/adapters.md`, `codex` 0.175.0).
+        // Off on Windows, where it is reported not installed.
+        Support::Supported
     }
     fn checked_version(&self) -> Option<(u64, u64)> {
         // Arguments checked against `codex-cli 0.175.0` (`--disable apps` needs a version that
@@ -274,6 +273,7 @@ impl AgentAdapter for Codex {
             tool_deny_list: false,
             extra_dirs: true,
             reads_any_file: true,
+            may_write_files: false,
         }
     }
     fn efforts(&self) -> Vec<&'static str> {
@@ -419,11 +419,10 @@ mod tests {
         assert!(own.exists());
     }
 
+    /// D-007: Codex is supported in 1.0, after a live run by the maintainer (PLAN §5.6).
     #[test]
-    fn codex_is_experimental_until_checked_against_the_real_cli() {
-        // PLAN §5.6: "supported" requires the acceptance criteria on the real CLI; spike S3 has
-        // not been run with Codex yet (docs/spikes.md).
-        assert_eq!(Codex.support(), Support::Experimental);
+    fn codex_is_supported_for_1_0() {
+        assert_eq!(Codex.support(), Support::Supported);
     }
 
     /// Its unelevated Windows sandbox does not keep the shell off the network: off on Windows
