@@ -329,3 +329,94 @@ async fn switching_format_rewrites_existing_files() {
     core.run_pending_jobs().await.unwrap();
     assert_eq!(files(dir.path()), ["m1.md"]);
 }
+
+/// Two meeting ids whose short ids are the same, found by a bounded, deterministic search (a
+/// 24-bit short id gives a pair within a few thousand ids).
+fn same_short_id_pair() -> (String, String) {
+    let mut seen = std::collections::HashMap::new();
+    for n in 0..100_000 {
+        let id = format!("2026-12-04-0930-meeting-{n}");
+        if let Some(first) = seen.insert(short_id(&id), id.clone()) {
+            return (first, id);
+        }
+    }
+    panic!("no short-id collision in 100000 ids");
+}
+
+/// Two real meetings with the same short id, day and title keep a file each, through export,
+/// export again, confidentiality and deletion.
+#[tokio::test]
+async fn real_short_id_collision_keeps_each_meetings_file() {
+    let (a_id, b_id) = same_short_id_pair();
+    assert_ne!(a_id, b_id);
+    assert_eq!(short_id(&a_id), short_id(&b_id));
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault_core(dir.path());
+    let a = exported(&core, dir.path(), &a_id, "Weekly committee", None);
+    let b = exported(&core, dir.path(), &b_id, "Weekly committee", None);
+    assert_eq!(a, dir.path().join(name(&a_id, "2026-12-04 Weekly committee")));
+    assert_eq!(b, dir.path().join(name(&b_id, "2026-12-04 Weekly committee (2)")));
+    let owner_of = |p: &Path| header_id(&std::fs::read_to_string(p).unwrap());
+    assert_eq!(owner_of(&a).as_deref(), Some(a_id.as_str()));
+    assert_eq!(owner_of(&b).as_deref(), Some(b_id.as_str()));
+
+    // Exported again, in either order: the same two files.
+    assert_eq!(export(&core, dir.path(), &b_id).unwrap(), b);
+    assert_eq!(export(&core, dir.path(), &a_id).unwrap(), a);
+    assert_eq!(files(dir.path()).len(), 2);
+    assert_eq!(owner_of(&a).as_deref(), Some(a_id.as_str()));
+    assert_eq!(owner_of(&b).as_deref(), Some(b_id.as_str()));
+
+    // Confidential: only its own file goes, and comes back under the same name.
+    core.set_confidential(&a_id, true).unwrap();
+    assert!(!a.exists());
+    assert_eq!(owner_of(&b).as_deref(), Some(b_id.as_str()));
+    core.set_confidential(&a_id, false).unwrap();
+    core.run_pending_jobs().await.unwrap();
+    assert_eq!(owner_of(&a).as_deref(), Some(a_id.as_str()));
+    assert_eq!(files(dir.path()).len(), 2);
+
+    // Deleted: only its own file goes.
+    core.delete_meeting(&b_id).unwrap();
+    assert!(!b.exists());
+    assert_eq!(owner_of(&a).as_deref(), Some(a_id.as_str()));
+    core.delete_meeting(&a_id).unwrap();
+    assert!(files(dir.path()).is_empty());
+}
+
+/// Every candidate name taken (files of other meetings, a user's folders): the export fails with
+/// an error, touches nothing, and other meetings still export.
+#[test]
+fn no_free_name_is_an_error_and_overwrites_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = vault_core(dir.path());
+    let id = "2026-12-04-0930-weekly-committee";
+    let m = meeting(id, "Weekly committee", None);
+    let base = "2026-12-04 Weekly committee";
+    let mut taken = vec![];
+    for n in 1..=100 {
+        let p = dir.path().join(candidate(base, id, n));
+        if n % 10 == 0 {
+            std::fs::create_dir(&p).unwrap();
+        } else {
+            std::fs::write(&p, format!("---\nsteno_id: \"other-{n}\"\n---\nTheirs {n}\n")).unwrap();
+        }
+        taken.push(p);
+    }
+    let before = files(dir.path());
+    let content = |p: &Path| if p.is_dir() { None } else { Some(std::fs::read(p).unwrap()) };
+    let contents: Vec<_> = taken.iter().map(|p| content(p)).collect();
+
+    let err = target(dir.path(), &m, "fr").unwrap_err();
+    assert!(err.to_string().contains("aucun nom de fichier libre") && err.to_string().contains(id), "{err}");
+    core.db().insert_meeting(&m).unwrap();
+    core.db().save_report(id, "# Weekly committee\n\n## En bref\nLe lot 2 avance.\n", None, None, false).unwrap();
+    assert!(super::super::auto_export_as(core.db(), id, dir.path(), "fr", &AutoExportStyle::from_settings(&core.settings())).is_err());
+    assert_eq!(files(dir.path()), before, "no file added or removed, no temporary file left");
+    assert_eq!(taken.iter().map(|p| content(p)).collect::<Vec<_>>(), contents, "no file changed");
+
+    // Another meeting, even with the same title and day, is not affected.
+    let other = exported(&core, dir.path(), "m2", "Weekly committee", None);
+    assert_eq!(other, dir.path().join(name("m2", base)));
+    assert_eq!(files(dir.path()).len(), 101);
+}
