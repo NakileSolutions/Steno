@@ -23,17 +23,19 @@ The system-independent parts are faithful ports of the Swift code, with their te
 segmenter, false-sentence filter, vocabulary correction, spelled-out letters, re-transcription, diarization
 formatting, title heuristics, device sorting, sound cue.
 
-One difference remains in the false-sentence filter (`filters.rs`): it gets **no confidence
-score** on Linux, so its two confidence rules (a 1 to 3 word sentence under 0.35, an English
-interjection under 0.8) never apply; interjections are judged on their duration alone, and
-low-confidence short sentences the model invents on noise are kept. sherpa-onnx computes the
-score (the Parakeet TDT greedy decoder fills `ys_log_probs`, one log-probability per token, in the
-result's JSON), but its Rust binding (`sherpa-onnx` 2.0.3) drops that field when it parses the
-JSON and keeps the stream's raw pointer private. Once `OfflineRecognizerResult` carries
-`ys_log_probs`, the mean token probability can be passed to the filter as on macOS. No proxy
-score is used meanwhile: one derived from the VAD would either stay above the thresholds (every
-frame counted as speech is above 0.35) or depend on the silence around the sentence and also drop
-real short answers ("Oui.").
+The false-sentence filter (`filters.rs`) gets a confidence on Linux as on macOS, so its two
+confidence rules (a 1 to 3 word sentence under 0.35, an English interjection under 0.8) apply.
+The score is the mean probability of the sentence's tokens, clamped to [0.1, 1.0] like
+FluidAudio's `ASRResult.confidence` (`token_confidence` in `models.rs`). sherpa-onnx's Parakeet
+greedy decoder gives the log-probability of each token (`ys_log_probs`), which the Rust binding
+exposes from sherpa-onnx 2.0.4; the 2.0.3 binding dropped it. No proxy score is used: one derived
+from the VAD would either stay above the thresholds (every frame counted as speech is above 0.35)
+or depend on the silence around the sentence and also drop real short answers ("Oui.").
+
+The scores are comparable, not identical: macOS runs Parakeet TDT v3 through FluidAudio (CoreML),
+Linux and Windows run the int8-quantized model on the CPU through sherpa-onnx, so the probabilities
+differ a little, and a sentence near a threshold can fall on the other side. The final
+re-transcription (Canary) is not filtered, so it needs no score.
 
 Measured performance (4 x86_64 cores): Parakeet transcribes about ten times faster than real
 time (5 s of audio in 0.4 s); model loaded in 2 s.

@@ -337,15 +337,13 @@ fn asr_loop(
             }
         };
         let started = Instant::now();
-        match recognizer.transcribe(&u.samples) {
-            Ok(raw) => {
-                let text = corrector.correct(&normalize_letters(raw.trim(), language.as_deref()));
+        match recognizer.transcribe_scored(&u.samples) {
+            Ok(heard) => {
+                let text = corrector.correct(&normalize_letters(&heard.text, language.as_deref()));
                 if text.is_empty() {
                     return waited;
                 }
-                // No confidence on Linux yet: the sherpa-onnx binding drops the token
-                // log-probabilities (README, "false-sentence filter").
-                if let Some(why) = hallucination::rejection(&text, None, u.duration(), hallucination::rms_db(&u.samples)) {
+                if let Some(why) = hallucination::rejection(&text, heard.confidence, u.duration(), hallucination::rms_db(&u.samples)) {
                     // The words stay out of steno.log: only the debug level prints them.
                     crate::log::info(&rejected_line(channel.as_str(), &text, u.duration(), &why));
                     crate::log::debug(&format!("channel {}: dropped text « {text} »", channel.as_str()));
@@ -374,6 +372,7 @@ fn rejected_line(channel: &str, text: &str, duration: f64, why: &str) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::{Decoder, Recognizer, Transcript};
     use std::fs::File;
     use std::time::Duration;
 
@@ -382,6 +381,53 @@ mod tests {
         let line = rejected_line("me", "OK, 42k then", 0.84, "phrase courte peu fiable");
         assert_eq!(line, "channel me: sentence dropped (12 chars, 0.8 s): phrase courte peu fiable");
         assert!(!line.contains("42k"));
+    }
+
+    /// A recognizer that hears `text` with `confidence`, whatever the audio.
+    struct Heard {
+        text: &'static str,
+        confidence: Option<f32>,
+    }
+
+    impl Decoder for Heard {
+        fn decode(&self, _samples: &[f32]) -> anyhow::Result<Transcript> {
+            Ok(Transcript { text: self.text.into(), confidence: self.confidence })
+        }
+    }
+
+    fn unsure() -> anyhow::Result<Recognizer> {
+        Ok(Recognizer::with_decoder(Heard { text: "Bonjour merci", confidence: Some(0.2) }))
+    }
+
+    fn sure() -> anyhow::Result<Recognizer> {
+        Ok(Recognizer::with_decoder(Heard { text: "Bonjour merci", confidence: Some(0.9) }))
+    }
+
+    /// The sentences `asr_loop` emits for one utterance of 1.5 s of speech, with a recognizer
+    /// from `loader`.
+    fn emitted(loader: fn() -> anyhow::Result<Recognizer>) -> Vec<String> {
+        let segments = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = segments.clone();
+        let on_segment: SegmentFn = Arc::new(move |_: &Utterance, text: String| sink.lock().unwrap().push(text));
+        let (on_error, _) = error_sink();
+        let (tx, rx) = unbounded();
+        // A steady level of about -12 dBFS: well above the silence the filter drops.
+        let speech = Utterance { samples: vec![0.25; 24_000], start_sample: 0, end_sample: 24_000, sample_rate: 16_000, clock_shift: 0.0 };
+        tx.send(speech).unwrap();
+        drop(tx);
+        let models = SpeechModels::with_loader(loader);
+        let stop = Arc::new(StopDeadline::default());
+        asr_loop((Channel::Me, Instant::now()), models, VocabularyCorrector::new(&[]), None, (rx, stop), on_segment, on_error);
+        segments.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn a_two_word_sentence_the_model_is_unsure_of_is_dropped() {
+        // Issue #331: the model's confidence reaches the false-sentence filter, so its rule for
+        // short sentences transcribed with a low confidence applies on Linux as on macOS.
+        assert!(emitted(unsure).is_empty());
+        // The same words with a confident transcription are kept: the confidence drops them.
+        assert_eq!(emitted(sure), ["Bonjour merci"]);
     }
 
     /// An error callback, and a function returning the errors it received so far.

@@ -435,11 +435,25 @@ fn s(p: PathBuf) -> Option<String> {
 
 // MARK: - Transcription
 
+/// What the recognizer heard in an utterance.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Transcript {
+    /// The text, trimmed.
+    pub text: String,
+    /// The model's confidence in `text`, on the scale of the macOS pipeline (see
+    /// [`token_confidence`]); `None` when the model gives no per-token score.
+    pub confidence: Option<f32>,
+}
+
+/// The decoding behind a [`Recognizer`]: sherpa-onnx's Parakeet, or a stand-in in tests.
+pub(crate) trait Decoder: Send + Sync {
+    fn decode(&self, samples: &[f32]) -> Result<Transcript>;
+}
+
 /// Parakeet TDT v3 (transcription en direct, langue détectée par le modèle).
 #[expect(missing_debug_implementations, reason = "wraps a sherpa-onnx handle, which has no Debug")]
 pub struct Recognizer {
-    inner: OfflineRecognizer,
-    lock: Mutex<()>,
+    decoder: Box<dyn Decoder>,
 }
 
 impl Recognizer {
@@ -458,11 +472,35 @@ impl Recognizer {
         config.model_config.provider = Some("cpu".into());
         let inner = OfflineRecognizer::create(&config)
             .ok_or_else(|| anyhow!("chargement de Parakeet impossible (fichiers dans {})", d.display()))?;
-        Ok(Recognizer { inner, lock: Mutex::new(()) })
+        Ok(Recognizer { decoder: Box::new(Parakeet { inner, lock: Mutex::new(()) }) })
     }
 
-    /// Parakeet tolère mal les énoncés très courts : on complète par du silence jusqu'à 1 s.
+    /// The text of an utterance.
     pub fn transcribe(&self, samples: &[f32]) -> Result<String> {
+        Ok(self.transcribe_scored(samples)?.text)
+    }
+
+    /// The text of an utterance, with the confidence the false-sentence filter judges it by.
+    pub fn transcribe_scored(&self, samples: &[f32]) -> Result<Transcript> {
+        self.decoder.decode(samples)
+    }
+
+    /// A recognizer that decodes with `decoder` (tests of the pipeline, without a model).
+    #[cfg(test)]
+    pub(crate) fn with_decoder(decoder: impl Decoder + 'static) -> Self {
+        Recognizer { decoder: Box::new(decoder) }
+    }
+}
+
+/// Parakeet on sherpa-onnx.
+struct Parakeet {
+    inner: OfflineRecognizer,
+    lock: Mutex<()>,
+}
+
+impl Decoder for Parakeet {
+    fn decode(&self, samples: &[f32]) -> Result<Transcript> {
+        // Parakeet tolère mal les énoncés très courts : on complète par du silence jusqu'à 1 s.
         let mut audio = samples.to_vec();
         if audio.len() < 16_000 {
             audio.resize(16_000, 0.0);
@@ -472,8 +510,26 @@ impl Recognizer {
         stream.accept_waveform(16_000, &audio);
         self.inner.decode(&stream);
         let r = stream.get_result().ok_or_else(|| anyhow!("aucun résultat du modèle"))?;
-        Ok(r.text.trim().to_string())
+        let confidence = token_confidence(&r.ys_log_probs, r.tokens.len());
+        Ok(Transcript { text: r.text.trim().to_string(), confidence })
     }
+}
+
+/// Confidence of a transcription on the scale of the macOS pipeline: the mean probability of its
+/// tokens, clamped to [0.1, 1.0] like FluidAudio's `ASRResult.confidence` (which
+/// `ChannelPipeline.swift` passes to the false-sentence filter). sherpa-onnx gives the
+/// log-probability of each emitted token (`ys_log_probs`: the log-softmax over the vocabulary at
+/// the token the greedy search chose, durations excluded), so `exp` recovers the probability
+/// FluidAudio averages. The arithmetic mean is kept on purpose: `exp` of the mean log-probability
+/// (the geometric mean, the form sherpa-onnx's documentation suggests) is always lower, and would
+/// move the thresholds of the filter (0.35 for short sentences, 0.8 for interjections).
+/// `None` when the decoder gave no score, or not one per token.
+pub fn token_confidence(log_probs: &[f32], tokens: usize) -> Option<f32> {
+    if log_probs.is_empty() || log_probs.len() != tokens {
+        return None;
+    }
+    let mean = log_probs.iter().map(|p| p.exp()).sum::<f32>() / log_probs.len() as f32;
+    mean.is_finite().then(|| mean.clamp(0.1, 1.0))
 }
 
 /// Canary 180M Flash : retranscription à langue imposée (jamais gardé en mémoire).
@@ -622,7 +678,7 @@ struct ModelsState {
 const STILL_DOWNLOADING: &str = "the transcription model is still downloading";
 
 impl SpeechModels {
-    fn with_loader(loader: fn() -> Result<Recognizer>) -> Self {
+    pub(crate) fn with_loader(loader: fn() -> Result<Recognizer>) -> Self {
         Self { inner: Arc::default(), loader, fetch_vad: || {} }
     }
 
@@ -817,6 +873,41 @@ impl ChannelVad {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_confidence_is_the_mean_token_probability_as_on_macos() {
+        // Probabilities 0.9 and 0.1: their arithmetic mean (0.5, what FluidAudio averages), not
+        // the geometric mean (0.3) that exp(mean of the log-probabilities) would give.
+        let c = token_confidence(&[0.9f32.ln(), 0.1f32.ln()], 2).expect("two scores");
+        assert!((c - 0.5).abs() < 1e-5, "{c}");
+    }
+
+    #[test]
+    fn the_confidence_stays_on_the_macos_scale() {
+        assert_eq!(token_confidence(&[0.0], 1), Some(1.0));
+        // FluidAudio never reports below 0.1.
+        assert_eq!(token_confidence(&[0.01f32.ln()], 1), Some(0.1));
+    }
+
+    /// The binding parses the result the C library writes. Its 2.0.3 version dropped
+    /// `ys_log_probs`: a downgrade shows up here as a missing score.
+    #[test]
+    fn the_binding_keeps_the_token_scores_of_a_result() {
+        let json = r#"{"lang": "", "lang_probs": [], "text": " Hello", "timestamps": [0.24, 0.40], "durations": [0.08, 0.16], "tokens": [" Hel", "lo"], "ys_log_probs": [-0.010050, -0.105361], "words": []}"#;
+        let result: sherpa_onnx::OfflineRecognizerResult = serde_json::from_str(json).expect("a sherpa-onnx result");
+        assert_eq!(result.ys_log_probs, [-0.010050, -0.105361]);
+        // exp(-0.01) = 0.99 and exp(-0.105) = 0.9: their mean.
+        let c = token_confidence(&result.ys_log_probs, result.tokens.len()).expect("one score per token");
+        assert!((c - 0.945).abs() < 1e-3, "{c}");
+    }
+
+    #[test]
+    fn no_per_token_score_means_no_confidence() {
+        assert_eq!(token_confidence(&[], 0), None);
+        // One score per token, or none: a mismatch is not guessed at.
+        assert_eq!(token_confidence(&[0.0], 2), None);
+        assert_eq!(token_confidence(&[f32::NAN], 1), None);
+    }
 
     #[test]
     fn model_downloads_can_be_disabled() {
