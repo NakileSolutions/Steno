@@ -361,7 +361,7 @@ adapter right before they start (`confidential_meeting_summary_is_local_only`,
 
 ### P3 — Team and polish
 - ~~Team configuration: write a starter TOML (service vocabulary, verbs, exclusions).~~ Done: `docs/team-settings.example.toml`, checked by `settings::tests::team_settings_example_imports`; README → "Team settings".
-- GDPR consent: information notice for participants (outside the code).
+- ~~GDPR consent: information notice for participants.~~ Done (#1009): detailed notice in French and English, copied from Settings → Privacy with the user's retention settings (`app/ui/src/lib/participantNotice.ts`); README → "Telling participants".
 
 ## 7. Useful commands
 

@@ -1864,6 +1864,16 @@ test.describe('IA locale (comptes rendus seulement)', () => {
     await expect(detail.getByText(/Généré par IA locale/)).toBeVisible({ timeout: 8000 });
   });
 
+  test('participant notice copied from Settings → Privacy (#1009)', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.goto('/#/settings?section=privacy');
+    await page.getByRole('button', { name: 'Copier l’avis en anglais' }).click();
+    await expect(page.getByText('Avis copié : collez-le dans l’invitation à la réunion.')).toBeVisible();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied).toContain('Notice: this meeting is transcribed');
+    expect(copied).toContain('the audio never leaves it');
+  });
+
   test('panneau de barre de menu : demande rapide grisée', async ({ page }) => {
     await page.goto('/#/settings?section=agent');
     await page.getByText(/^Autres agents/).click();

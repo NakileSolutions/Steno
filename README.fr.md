@@ -669,9 +669,49 @@ consentement sont partagés quand le fichier les contient. Toutes les règles :
 - **Prévenez les participants** que la réunion est transcrite : Sténo propose un message prêt
   à coller dans le chat de l'appel (dans la langue de l'interface tant que vous ne le modifiez pas). Selon votre pays et votre contexte, leur consentement peut
   être obligatoire (RGPD en Europe). Le rappel s'affiche sur l'écran En direct et dans le panneau de
-  la barre de menu ; le masquer dans l'un le masque dans l'autre pour cette réunion.
+  la barre de menu ; le masquer dans l'un le masque dans l'autre pour cette réunion. Un avis plus complet pour les invitations : [Prévenir les participants](#prévenir-les-participants).
 
 Détails et signalement des failles : [`SECURITY.md`](SECURITY.md).
+
+### Prévenir les participants
+
+Selon votre pays et votre lieu de travail, les personnes que vous transcrivez doivent parfois être
+prévenues avant (RGPD en Europe). Deux textes y aident, en français et en anglais :
+
+- le **message court** pour le chat de l'appel (Réglages → Confidentialité → « Prévenir les
+  participants », modifiable), que le rappel copie au début de chaque écoute ;
+- l'**avis détaillé** ci-dessous, pour une invitation à la réunion : Réglages → Confidentialité →
+  « Copier l'avis en français » / « Copier l'avis en anglais » le copie avec vos propres durées de
+  conservation (les textes ci-dessous reprennent celles par défaut : audio temporaire supprimé après
+  le traitement, transcriptions conservées jusqu'à ce que vous les supprimiez).
+
+Adaptez-les à votre situation (par exemple une adresse de contact, ou ce qui se passe pour une
+réunion confidentielle). Ils informent les participants ; ce n'est pas un avis juridique, et ils ne
+remplacent pas les règles de votre organisation.
+
+```text
+Information : transcription de cette réunion
+
+J’utilise Sténo, un assistant de réunion, pour transcrire cette réunion et en préparer le compte rendu.
+
+- La transcription se fait sur mon ordinateur : l’audio ne le quitte jamais.
+- Seul le texte est envoyé, et uniquement à l’assistant IA que j’ai choisi, pour rédiger le compte rendu.
+- L’enregistrement audio temporaire est supprimé dès que la réunion est traitée. Je ne garde l’audio d’une réunion que si je choisis de pouvoir la réécouter ; il reste alors sur mon ordinateur.
+- La transcription et le compte rendu restent sur mon ordinateur jusqu’à ce que je les supprime.
+- Vous pouvez me demander de ne pas vous transcrire, ou de supprimer la transcription, le compte rendu et l’audio de cette réunion : il suffit de me le dire ou de m’écrire.
+```
+
+```text
+Notice: this meeting is transcribed
+
+I use Sténo, a meeting assistant, to transcribe this meeting and prepare its minutes.
+
+- Transcription runs on my computer: the audio never leaves it.
+- Only text is sent, and only to the AI assistant I chose, to write the minutes.
+- The temporary audio recording is deleted as soon as the meeting is processed. I keep a meeting’s audio only if I choose to be able to play it back; it then stays on my computer.
+- The transcript and the minutes stay on my computer until I delete them.
+- You can ask me not to transcribe you, or to delete this meeting’s transcript, minutes and audio: just tell me or write to me.
+```
 
 ## Architecture
 

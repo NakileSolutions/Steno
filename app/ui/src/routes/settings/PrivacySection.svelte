@@ -2,13 +2,14 @@
   import SettingsRow from '../../lib/components/SettingsRow.svelte';
   import { api } from '../../lib/api';
   import type { Settings } from '../../lib/types';
-  import { confirmDialog, toast, toastError } from '../../lib/ui.svelte';
+  import { confirmDialog, copyText, toast, toastError } from '../../lib/ui.svelte';
   import { navigate } from '../../lib/router.svelte';
   import { clearOpened } from '../../lib/opened.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import TagInput from '../../lib/components/TagInput.svelte';
   import NumberInput from '../../lib/components/NumberInput.svelte';
   import { defaultConsentMessage } from '../../lib/listening';
+  import { participantNotice } from '../../lib/participantNotice';
   import { t } from '../../lib/i18n.svelte';
 
   let { settings = $bindable() }: { settings: Settings } = $props();
@@ -24,6 +25,11 @@
     } else {
       settings.privacy.transcript_retention_days = lastRetention;
     }
+  }
+
+  /** Copies the detailed notice for a meeting invitation, with the retention settings shown above. */
+  async function copyNotice(lang: 'fr' | 'en') {
+    if (await copyText(participantNotice(lang, settings.privacy))) toast(t('Avis copié : collez-le dans l’invitation à la réunion.'));
   }
 
   async function pickExport() {
@@ -92,6 +98,11 @@
     <label class="check toggle"><span>{t('Le rappeler au début de chaque écoute')}</span><input class="switch" type="checkbox" role="switch" bind:checked={settings.privacy.consent_reminder} /></label>
     <textarea id="consent-msg" aria-describedby="consent-msg-desc" class="input" rows="4" maxlength="2000" bind:value={settings.privacy.consent_message}></textarea>
     <button class="btn sm ghost" type="button" onclick={() => (settings.privacy.consent_message = defaultConsentMessage())}>{t('Revenir au message par défaut')}</button>
+    <p class="small faint">{t('Avis détaillé pour une invitation : ce que fait Sténo, la durée de conservation réglée ci-dessus et comment demander la suppression. Ce n’est pas un avis juridique.')}</p>
+    <div class="row">
+      <button class="btn sm" type="button" onclick={() => copyNotice('fr')}><Icon name="copy" size={13} />{t('Copier l’avis en français')}</button>
+      <button class="btn sm" type="button" onclick={() => copyNotice('en')}><Icon name="copy" size={13} />{t('Copier l’avis en anglais')}</button>
+    </div>
 </SettingsRow>
 <SettingsRow label={t('Réunions exclues')} hint={t('Transcrites, mais marquées confidentielles si le titre contient l’un de ces mots.')}>
   <TagInput bind:values={settings.privacy.excluded_titles} label={t('Titres exclus')} placeholder={t('Ex. RH, médical…')} />
