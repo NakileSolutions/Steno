@@ -1139,8 +1139,9 @@ async fn codex_agent_runs_read_only_with_its_model_and_effort() {
     let call = last_codex_call("-m gpt-x");
     assert!(call.starts_with("exec "), "{call}");
     assert!(call.contains("--sandbox read-only") && call.contains("mcp_servers={}"), "{call}");
+    assert!(call.contains("--disable apps"), "Codex's built-in connectors are off: {call}");
     assert!(call.contains("model_reasoning_effort=\"high\""), "{call}");
-    assert!(!call.starts_with("exec resume"), "the first request opens a new thread: {call}");
+    assert!(!call.contains(" resume "), "the first request opens a new thread: {call}");
 
     // §5.6: a follow-up reuses the meeting's thread (`thread.started` → meeting → `exec resume`).
     let thread = c.db().get_meeting(&m.id).unwrap().unwrap().agent_session_id.unwrap();
@@ -1149,7 +1150,8 @@ async fn codex_agent_runs_read_only_with_its_model_and_effort() {
     let r2 = wait_request(&c, &r2.id).await;
     assert_eq!(r2.status, "done", "{:?}", r2.error);
     let call = last_codex_call("-m gpt-x");
-    assert!(call.starts_with("exec resume th-1 "), "{call}");
+    // The options go before `resume`, which refuses `--sandbox` and `-C` (Codex 0.175).
+    assert!(call.starts_with("exec ") && call.ends_with(" resume th-1 -"), "{call}");
     assert!(call.contains("--sandbox read-only") && call.contains("mcp_servers={}"), "{call}");
     assert_eq!(c.db().get_meeting(&m.id).unwrap().unwrap().agent_session_id.as_deref(), Some("th-1"));
 

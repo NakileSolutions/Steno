@@ -251,6 +251,9 @@ offers a message to paste into the call chat. Details in [Privacy](#privacy) and
 - At least one agent CLI installed and signed in: `claude`, `codex`, `gemini`, `opencode`…
   Using Claude or ChatGPT in a browser or their desktop app is not enough: see
   [Never used Claude Code or Codex?](#never-used-claude-code-or-codex).
+  Only Claude Code is checked end to end on a real install; the other agents are marked
+  "Experimental" in Settings, and their read-only behaviour is not guaranteed
+  ([`docs/adapters.md`](docs/adapters.md)).
 - About 2 GB of disk space for the audio models.
 - Optional local AI for the summaries: 2 to 8 GB more for the model you download, and 8 to
   18 GB of memory depending on the model. An Apple Silicon Mac writes a summary in a few

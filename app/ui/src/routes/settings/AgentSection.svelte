@@ -104,7 +104,11 @@
     <span class="grow">
       <span class="row nm">
         <strong>{agentName(a.id, agents)}</strong>
-        <span class="badge {SUPPORT[a.support]?.[1] ?? ''}">{SUPPORT[a.support] ? t(SUPPORT[a.support][0]) : a.support}</span>
+        <span
+          class="badge {SUPPORT[a.support]?.[1] ?? ''}"
+          title={a.support === 'experimental' && a.id !== 'local' ? t('Pas encore vérifié de bout en bout avec une vraie installation de ce CLI : sa lecture seule n’est pas garantie') : undefined}
+          >{SUPPORT[a.support] ? t(SUPPORT[a.support][0]) : a.support}</span
+        >
         {#if a.installed && a.error}<span class="badge err">{t('Erreur')}</span>{:else if a.installed}<span class="badge outline">{t('Installé')}</span>{:else}<span class="badge outline">{t('Non installé')}</span>{/if}
       </span>
       <span class="faint small">

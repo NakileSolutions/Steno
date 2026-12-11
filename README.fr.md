@@ -276,6 +276,9 @@ propose un message à coller dans le chat de l'appel. Détails dans
 - Au moins un CLI d'agent installé et connecté : `claude`, `codex`, `gemini`, `opencode`…
   Utiliser Claude ou ChatGPT dans le navigateur ou leur application ne suffit pas : voir
   [Jamais utilisé Claude Code ni Codex ?](#jamais-utilisé-claude-code-ni-codex-).
+  Seul Claude Code est vérifié de bout en bout sur une vraie installation ; les autres agents
+  sont marqués « Expérimental » dans les Réglages, et leur lecture seule n'est pas garantie
+  ([`docs/adapters.md`](docs/adapters.md)).
 - Environ 2 Go d'espace disque pour les modèles audio.
 - IA locale facultative pour les comptes rendus : 2 à 8 Go de plus pour le modèle téléchargé,
   et 8 à 18 Go de mémoire selon le modèle. Un Mac Apple Silicon rédige un compte rendu en

@@ -6,12 +6,12 @@ CLI options change fast: after every update of an agent, run `steno doctor --liv
 
 | Adapter | Status | Version checked | Blocks write MCP tools? | Session resume |
 |---|---|---|---|---|
-| `claude-code` | supported (reference) | 2.1.332 (`--help` checked) | **yes** (`PreToolUse` hook) | yes (`--session-id` / `--resume`) |
-| `codex` | experimental (until S3) | not installed here — TO CHECK | no → connectors greyed out | yes (`codex exec resume`) |
-| `antigravity` | experimental | not installed here — options from the official docs, TO CHECK | no → connectors greyed out | yes (`--conversation`) |
-| `grok` | experimental | not installed here — options from the official docs, TO CHECK | no → connectors greyed out | yes (`-s <uuid>`) |
-| `gemini` | experimental | not installed here — TO CHECK | no → connectors greyed out | no (summary replayed) |
-| `opencode` | experimental | not installed here — TO CHECK | no → connectors greyed out | yes (`--session`) |
+| `claude-code` | supported (reference) | 2.1.345 (`--help` and `--effort` checked, `steno doctor --live` passed) | **yes** (`PreToolUse` hook) | yes (`--session-id` / `--resume`) |
+| `codex` | experimental (until S3) | 0.175.0: arguments accepted by the CLI; no live run yet (see below) | no → connectors greyed out | yes (`codex exec resume`) |
+| `antigravity` | experimental, **not read-only** (see below) | 1.5.29: options and JSON output checked | no → connectors greyed out | yes (`--conversation`) |
+| `grok` | experimental | never run — options from the official docs, TO CHECK | no → connectors greyed out | yes (`-s <uuid>`) |
+| `gemini` | experimental | never run — TO CHECK | no → connectors greyed out | no (summary replayed) |
+| `opencode` | experimental | never run — TO CHECK | no → connectors greyed out | yes (`--session`) |
 | `custom` | generic | — | no → connectors greyed out | no (summary replayed) |
 | `local` | experimental, **summaries only** | Sténo's own helper `steno-llm` (llama.cpp via `llama-cpp-2` 0.1.161) | no tool at all | no |
 
@@ -19,6 +19,9 @@ The checked version is also recorded in the code, as the adapter's `checked_vers
 (`major.minor`, any patch: `2.1.x` for Claude Code): `steno doctor` warns when the installed CLI
 reports another version, or one it cannot read, and asks for `steno doctor --live`. Keep both in
 sync when a new version is checked. Adapters without a checked version are not compared.
+
+Settings shows every adapter but `claude-code` (and the generic `custom`) as "Experimental",
+with a tooltip saying its read-only behaviour was not checked end to end on a real install.
 
 ## Common principles
 
@@ -265,6 +268,15 @@ asks for approval is refused outright; `--dangerously-skip-permissions` is never
 instructions file the CLI reads is not confirmed: the instructions are included in the prompt
 file, which the agent reads with its read tool. Docs: https://antigravity.google/docs/cli/reference/
 
+**Checked with `agy` 1.5.29** (#1008): `-p`, `--output-format json` (`conversation_id`, `status`,
+`response`), `--model`, `--effort` and `--conversation` exist and work, and `steno doctor --live`
+passes (the model declines to post). But the CLI is **not read-only**: with the user setting
+`"toolPermission": "always-proceed"`, a made-up prompt asking it to create a file in its working
+folder did create it, and a session-only `--settings '{"toolPermission":"request-review"}'` did
+not stop it either (`--mode plan` does, but the agent then writes a plan instead of answering).
+Its tools are therefore only held back by the instructions; it stays experimental until a
+setting that really refuses writes in print mode is found and tested.
+
 ## `grok` (experimental)
 
 ```
@@ -284,26 +296,32 @@ https://docs.x.ai/build/cli/reference
 
 ## `codex` (experimental)
 
-Experimental until spike S3 is run with a real `codex` (`docs/spikes.md`): the options below,
-`-c mcp_servers={}` included, come from the documentation and are only exercised against the
-fake CLI (`fixtures/fake-bin/codex`). The acceptance test
+Experimental until spike S3 is run with a real `codex` (`docs/spikes.md`). Against
+`codex-cli` 0.175.0 (#1008), the arguments below are accepted, `--json` streams
+`thread.started` / `turn.failed` as parsed, and `--disable apps` stops the built-in
+`codex_apps` connector, which `-c mcp_servers={}` leaves running. `exec resume` refuses
+`--sandbox` and `-C` after it: every option goes before `resume`, which takes them from
+`exec`. No answer was obtained (the CLI's login had expired on the machine used), so the
+read-only sandbox, the effort level and a resumed thread are still only exercised against the
+fake CLI (`fixtures/fake-bin/codex`, which refuses the same misplaced options). The acceptance test
 `codex_agent_runs_read_only_with_its_model_and_effort` covers PLAN §5.6 on that fake: answer,
 follow-up through `exec resume <thread>` (thread id from `thread.started`, stored on the
 meeting), local refusal, summary. To mark it "supported" (`Support::Supported` in
 `crates/steno-core/src/agents/codex.rs`), run S3 and record the verified version above.
 
 ```
-codex exec [resume <thread>] --json --skip-git-repo-check --sandbox read-only
+codex exec --json --skip-git-repo-check --sandbox read-only --disable apps
            -c mcp_servers={} -c approval_policy="never"
            -C <run> --output-last-message <file> [-m <m>]
-           [-c model_reasoning_effort="<level>"] -
+           [-c model_reasoning_effort="<level>"] [resume <thread>] -
 ```
 
 - `read-only` sandbox: no file written, no network for the shell.
 - The readable repositories are listed in the prompt (reading is allowed everywhere in
   `read-only`).
-- MCP: no deny list by pattern → **connectors cannot be enabled**; `-c mcp_servers={}` should
-  neutralize the configured servers: **TO CHECK (S3)**.
+- MCP: no deny list by pattern → **connectors cannot be enabled**; `-c mcp_servers={}`
+  neutralizes the configured servers and `--disable apps` the built-in connectors (no
+  `codex_apps` startup with 0.175.0); plugins that bring their own MCP servers: **TO CHECK (S3)**.
 - **Off on Windows** (reported not installed, runs refused, reason in both languages). Codex
   has three Windows sandboxes: MXC and elevated block the shell's network access, while the
   unelevated one, used when the elevated setup (an administrator's approval) was not done, only

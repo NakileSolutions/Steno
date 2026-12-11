@@ -17,6 +17,8 @@ const en: Record<string, string> = {
   'Site de Sténo': 'Sténo website',
   'Supporté': 'Supported',
   'Expérimental': 'Experimental',
+  'Pas encore vérifié de bout en bout avec une vraie installation de ce CLI : sa lecture seule n’est pas garantie':
+    'Not yet checked end to end with a real install of this CLI: read-only is not guaranteed',
   'Générique': 'Generic',
   'Installé': 'Installed',
   'Non installé': 'Not installed',

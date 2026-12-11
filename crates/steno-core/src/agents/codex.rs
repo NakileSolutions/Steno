@@ -35,15 +35,26 @@ const UNAVAILABLE_ON_WINDOWS: &str = "Codex est désactivé sous Windows : son b
 #[derive(Default)]
 pub(crate) struct Codex;
 
+/// `codex exec [options] [resume <thread>] -`. Every option goes before `resume`: that
+/// subcommand does not accept `--sandbox` or `-C` (Codex 0.175 refuses them after it), and
+/// takes the ones given to `exec`. `--disable apps` turns off Codex's built-in connectors
+/// (`codex_apps`), which `-c mcp_servers={}` leaves running.
 pub(crate) fn build_args(req: &RunRequest, last_message: &Path) -> Vec<String> {
     let mut a: Vec<String> = vec!["exec".into()];
-    if let SessionMode::Resume(id) = &req.session {
-        a.push("resume".into());
-        a.push(id.clone());
-    }
     a.extend(
-        ["--json", "--skip-git-repo-check", "--sandbox", "read-only", "-c", "mcp_servers={}", "-c", "approval_policy=\"never\""]
-            .map(String::from),
+        [
+            "--json",
+            "--skip-git-repo-check",
+            "--sandbox",
+            "read-only",
+            "--disable",
+            "apps",
+            "-c",
+            "mcp_servers={}",
+            "-c",
+            "approval_policy=\"never\"",
+        ]
+        .map(String::from),
     );
     a.push("-C".into());
     a.push(req.run_dir.display().to_string());
@@ -57,6 +68,10 @@ pub(crate) fn build_args(req: &RunRequest, last_message: &Path) -> Vec<String> {
     if let Some(e) = req.effort_arg() {
         a.push("-c".into());
         a.push(format!("model_reasoning_effort=\"{e}\""));
+    }
+    if let SessionMode::Resume(id) = &req.session {
+        a.push("resume".into());
+        a.push(id.clone());
     }
     // L'invite est lue sur l'entrée standard.
     a.push("-".into());
@@ -234,7 +249,13 @@ impl AgentAdapter for Codex {
     fn support(&self) -> Support {
         // Experimental until spike S3 is run with the real CLI (`-c mcp_servers={}`, `exec resume`,
         // `-c model_reasoning_effort`): PLAN §5.6 reserves "supported" for verified adapters.
+        // Codex 0.175 accepts these arguments, but no live run was possible (`docs/adapters.md`).
         Support::Experimental
+    }
+    fn checked_version(&self) -> Option<(u64, u64)> {
+        // Arguments checked against `codex-cli 0.175.0` (`--disable apps` needs a version that
+        // knows that feature).
+        Some((0, 175))
     }
     async fn detect(&self) -> Detection {
         if cfg!(windows) {
@@ -469,8 +490,12 @@ mod tests {
     fn arguments_reprise() {
         let r = request();
         let a = build_args(&r, Path::new("/tmp/l"));
-        assert_eq!(&a[..3], &["exec", "resume", "th-1"]);
-        assert!(a.contains(&"read-only".to_string()));
+        // `resume <thread>` comes last, before the prompt: Codex refuses `--sandbox` and `-C`
+        // after it.
+        assert_eq!(a[0], "exec");
+        assert_eq!(&a[a.len() - 3..], &["resume", "th-1", "-"]);
+        assert!(a.windows(2).any(|w| w == ["--sandbox", "read-only"]));
+        assert!(a.windows(2).any(|w| w == ["--disable", "apps"]));
         assert!(a.contains(&"model_reasoning_effort=\"high\"".to_string()));
         assert_eq!(a.last().unwrap(), "-");
         let mut r = r;

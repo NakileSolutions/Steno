@@ -205,7 +205,7 @@ AppIndicator icon, clicking on notifications.
 | Wake word: detection, strict mode, variants, forbidden words, checks (syllables, history, first names), aside, voice stop | ✅ | tests `wake::*`, acceptance §6.5 (≥ 18/20, 0 false triggers) |
 | Echo suppression | ✅ | tests `echo::*`, daily replay |
 | `claude-code` adapter | ✅ on fake CLI | acceptance §5.6 (sources, session resume, refusal) |
-| `codex` adapter (experimental) | 🟡 on fake CLI only, never run with the real `codex` (S3) | acceptance §5.6 on fake CLI (`codex_agent_runs_read_only_with_its_model_and_effort`: answer, `exec resume` follow-up, refusal, summary) |
+| `codex` adapter (experimental) | 🟡 arguments checked against `codex` 0.175.0, no live answer yet (S3) | acceptance §5.6 on fake CLI (`codex_agent_runs_read_only_with_its_model_and_effort`: answer, `exec resume` follow-up, refusal, summary) |
 | `gemini`, `opencode`, `custom` adapters | 🟡 written, output parsing tested, never actually run | parser unit tests |
 | Read-only policy + hook | ✅ | tests `policy::*`, `cli::crochet_de_politique`, `doctor --live` on fake CLI |
 | Report, decisions, action items, suggested speakers, drafts | ✅ on fake CLI | acceptance §7.3 |
@@ -270,7 +270,7 @@ the commands rather than relying on numbers here.
 Test tools:
 - `fixtures/daily-45min.jsonl` (regenerable with `fixtures/generate.py`) with `fixtures/expected.json`;
 - `fixtures/fake-bin/claude`, which mimics `claude -p --output-format stream-json`, `--version` and `mcp list`, and **actually** calls the hook declared in `--settings`;
-- `fixtures/fake-bin/codex`, which mimics `codex exec --json` (prompt on stdin, last message written to `--output-last-message`), `--version` and `mcp list`, resumes a thread with `exec resume <thread>`, and refuses to run without `--sandbox read-only` and `-c mcp_servers={}`; tests point `CODEX_HOME` at a temporary folder so models come from a made-up `config.toml`;
+- `fixtures/fake-bin/codex`, which mimics `codex exec --json` (prompt on stdin, last message written to `--output-last-message`), `--version` and `mcp list`, resumes a thread with `exec … resume <thread>` (refusing `--sandbox` and `-C` after `resume`, like the real CLI), and refuses to run without `--sandbox read-only`, `--disable apps` and `-c mcp_servers={}`; tests point `CODEX_HOME` at a temporary folder so models come from a made-up `config.toml`;
 - `steno replay <fichier> --speed N`, the sidecar simulator: it announces the Teams call then waits for `start`.
 
 On a Mac, for the e2e tests: `cd app/ui && npx playwright install chromium` once.
