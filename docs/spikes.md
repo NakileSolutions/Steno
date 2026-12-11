@@ -216,14 +216,42 @@ regions (layer and tile surfaces). What was found:
   (`EventSource`), which the app does not use (Tauri evaluates each event as a script), so it says
   nothing about the app.
 
-Not fixed. Next step: on a Mac whose screen can be given to the test for half an hour, keep the
-development build's main window visible on the Live screen during a meeting and hide parts of the
-page one at a time (Web Inspector, `display: none`) to find what holds the 531 surfaces.
+Bisection with the window visible (1200×780, in front on the built-in display, same setup, one
+`footprint` sample every 15 s; the replay's last sentence and the end of the call arrive about
+135 s after the start):
+
+| Main window's WebContent, Live screen | Total | Graphics | `WebKit malloc` |
+|---|---|---|---|
+| Open, no meeting | 46 MB | 15 MB, 33 regions | 23 MB |
+| Meeting, first 2 min (sentences arriving, call on) | 188 to 212 MB | 130 to 151 MB, 377 to 605 regions | 42 to 65 MB |
+| Same meeting after 135 s (levels only, no call) | 169 to 176 MB | 75 MB, 492 to 499 regions | 78 to 85 MB |
+| 2 min after the stop | 134 MB | 50 MB, 165 regions | 69 MB |
+
+- **About 55 MB of surfaces go when sentences stop coming in and the call ends**, with nothing
+  hidden. So the rise is tied to new sentences (or to the call's controls), not to the elapsed
+  time.
+- Hiding parts of the page every 60 s (`display: none`, cumulative) after that point: the meters
+  row (`.ctl`) about 25 MB of surfaces, the transcript (`.tx`) about 12 MB, the sidebar about 5 MB.
+  The waveform, the language bar and the right panel make no difference. The first bisection run
+  put about 80 MB on the meters, but its meters were hidden at 2 min, when the drop above happens
+  anyway.
+- Tried and **ruled out**: meter bars growing with `height` instead of a `transform: scaleY`
+  transition (restarted with each level, 4 a second). Same run with this change: 176 to 204 MB
+  over the first 2 min (124 to 140 MB of graphics), 160 to 168 MB afterwards (82 MB), 130 MB after
+  the stop.
+- After the stop, the 130 MB that stay are about 50 MB of surfaces and 66 to 69 MB of `WebKit
+  malloc` (one meeting per run: growth over several meetings was not measured).
+
+Not fixed. Next step: replay at a slower speed (`--speed 2`) so sentences keep coming for the whole
+run, then hide the transcript's parts one at a time: its rows' `seg-in` animation (opacity and
+`translateY`), the smooth scroll to the bottom on each sentence (`scrollBottom`), and the call's
+controls.
 
 ### Still to look at
 
-- Which part of the Live screen keeps about 100 MB of surfaces and memory in the main window's
-  WebContent process while a meeting is shown, and about 90 MB after it (see #1001 above).
+- What in the arrival of new sentences (or the call's controls) adds about 55 MB of surfaces to the
+  main window's WebContent process while a meeting is shown, and what keeps about 130 MB after it
+  (see #1001 above).
 - The core's 1.2 GB peak and its 78 blocks of 352 KB (see above).
 - The memory the live capture (Parakeet, VAD) leaves in the sidecar after `stop`: not measured
   (no capture from a terminal); measure the sidecar's footprint after a real meeting.
