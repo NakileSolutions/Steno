@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  DEFAULT_CALL_APPS, DEFAULT_CONSENT_MESSAGE, DEFAULT_CONSENT_MESSAGE_EN, LINUX_CALL_APPS, MACOS_CALL_APPS, callAppsFor, callAppId, callAppName, callAppShortName, callLabel, callOffer,
+  DEFAULT_CALL_APPS, DEFAULT_CONSENT_MESSAGE, DEFAULT_CONSENT_MESSAGE_EN, LINUX_CALL_APPS, MACOS_CALL_APPS, WINDOWS_CALL_APPS, callAppsFor, callAppId, callAppName, callAppShortName, callLabel, callOffer,
   consentMessage, defaultCallApps, formatShortcut,
   isBrowserApp, isBuiltinCallApp, isListening, isValidBundle, meetingCallChip, normalizeLiveState,
   normalizeSettings, notePhrase, parseBundles, searchPhrase, stopPhrase, withLocalizedConsent,
@@ -114,6 +114,19 @@ describe('apps de visio par défaut', () => {
       expect(bundles, a.id).toEqual(a.bundles);
     }
   });
+  it('on Windows: same values as the core (windows_call_apps), without FaceTime', () => {
+    expect(callAppsFor('windows')).toBe(WINDOWS_CALL_APPS);
+    expect(WINDOWS_CALL_APPS.map((a) => a.id)).toEqual(['teams', 'slack', 'zoom', 'webex', 'discord', 'browser']);
+    expect(WINDOWS_CALL_APPS.filter((a) => !a.enabled).map((a) => a.id)).toEqual(['browser']);
+    const rs = fs.readFileSync(path.resolve(__dirname, '../../../../../crates/steno-core/src/settings/audio.rs'), 'utf8');
+    const block = rs.slice(rs.indexOf('const WINDOWS_BUNDLES'));
+    for (const a of WINDOWS_CALL_APPS) {
+      const line = block.slice(block.indexOf(`("${a.id}"`));
+      const body = line.slice(0, line.indexOf(']'));
+      const bundles = [...body.matchAll(/"([^"]+)"/g)].map((x) => x[1]).slice(1);
+      expect(bundles, a.id).toEqual(a.bundles);
+    }
+  });
   it('defaultCallApps renvoie une copie modifiable', () => {
     const a = defaultCallApps();
     a[0].bundles.push('x');
@@ -154,6 +167,10 @@ describe('bundles', () => {
     expect(isValidBundle('us.zoom.Zoom', 'linux')).toBe(true);
     expect(isValidBundle('com example', 'linux')).toBe(false);
     expect(isValidBundle('/usr/bin/zoom', 'linux')).toBe(false);
+    // Windows: executable file name.
+    expect(isValidBundle('zoom.exe', 'windows')).toBe(true);
+    expect(isValidBundle('ms-teams', 'windows')).toBe(true);
+    expect(isValidBundle(String.raw`C:\Program Files\Zoom\zoom.exe`, 'windows')).toBe(false);
   });
 });
 
@@ -208,6 +225,11 @@ describe('formatShortcut', () => {
     expect(formatShortcut('CmdOrCtrl+Enter', 'linux')).toBe('Ctrl+Entrée');
     expect(formatShortcut('F5', 'linux')).toBe('F5');
     expect(formatShortcut('', 'linux')).toBe('');
+  });
+  it('on Windows: key names as on Linux, Super shown as Win', () => {
+    expect(formatShortcut('Ctrl+Alt+S', 'windows')).toBe('Ctrl+Alt+S');
+    expect(formatShortcut('Cmd+Shift+N', 'windows')).toBe('Maj+Win+N');
+    expect(formatShortcut('CmdOrCtrl+Enter', 'windows')).toBe('Ctrl+Entrée');
   });
   it('vide si rien n’est configuré', () => {
     expect(formatShortcut('')).toBe('');

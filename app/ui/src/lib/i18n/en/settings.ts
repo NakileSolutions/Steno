@@ -211,6 +211,7 @@ const en: Record<string, string> = {
   'Icône de l’app': 'App icon',
   'Sur les fenêtres de Sténo, selon le bureau (GNOME sous Wayland garde l’icône d’origine).': 'On Sténo’s windows, depending on the desktop (GNOME on Wayland keeps the original icon).',
   'Dans le Dock, tant que Sténo est ouvert. Le Finder garde l’icône d’origine.': 'In the Dock, while Sténo is open. The Finder keeps the original icon.',
+  'Sur les fenêtres de Sténo, tant qu’il est ouvert. Le menu Démarrer garde l’icône d’origine.': 'On Sténo’s windows, while it is open. The Start menu keeps the original icon.',
   'Papier': 'Paper',
   'Clair': 'Light',
   'Sombre': 'Dark',
@@ -219,6 +220,8 @@ const en: Record<string, string> = {
     'Sténo starts in the menu bar, without a window. It only listens when you start listening.',
   'Sténo démarre dans la barre d’état, sans fenêtre. Il n’écoute que lorsque vous démarrez l’écoute.':
     'Sténo starts in the status bar, without a window. It only listens when you start listening.',
+  'Sténo démarre dans la zone de notification, sans fenêtre. Il n’écoute que lorsque vous démarrez l’écoute.':
+    'Sténo starts in the notification area, without a window. It only listens when you start listening.',
   'Ouvrir Sténo à l’ouverture de session': 'Open Sténo at login',
   'Raccourci de recherche': 'Search shortcut',
   'Sans modificateur : désactivez-le si vous tapez « / » par erreur ou utilisez la dictée vocale (Contrôle vocal…).': 'No modifier key: turn it off if you type “/” by mistake or use speech input (Voice Control…).',
@@ -243,6 +246,8 @@ const en: Record<string, string> = {
   '5 minutes': '5 minutes',
   'À l’arrêt de l’écoute': 'When listening stops',
   'Après l’arrêt, une fenêtre propose de compléter puis de rédiger le compte rendu, maintenant ou plus tard ; elle s’ouvre aussi après un arrêt depuis la barre de menus, l’encoche, un raccourci ou la voix. Jamais pour une réunion confidentielle.': 'After a stop, a window offers to complete and then write the summary, now or later; it also opens after a stop from the menu bar, the notch, a shortcut or your voice. Never for a confidential meeting.',
+  'Après l’arrêt, une fenêtre propose de compléter puis de rédiger le compte rendu, maintenant ou plus tard ; elle s’ouvre aussi après un arrêt depuis l’icône de la barre d’état, un raccourci ou la voix. Jamais pour une réunion confidentielle.': 'After a stop, a window offers to complete and then write the summary, now or later; it also opens after a stop from the status bar icon, a shortcut or your voice. Never for a confidential meeting.',
+  'Après l’arrêt, une fenêtre propose de compléter puis de rédiger le compte rendu, maintenant ou plus tard ; elle s’ouvre aussi après un arrêt depuis l’icône de la zone de notification, un raccourci ou la voix. Jamais pour une réunion confidentielle.': 'After a stop, a window offers to complete and then write the summary, now or later; it also opens after a stop from the notification area icon, a shortcut or your voice. Never for a confidential meeting.',
   'Proposer contexte, documents et format à l’arrêt': 'Offer context, documents and format when stopping',
   'Enregistrés sur cet ordinateur, réutilisables pour toutes les réunions.': 'Saved on this computer, reusable for all meetings.',
   'Nom (ex. Note COMEX)': 'Name (e.g. Board memo)',
@@ -436,6 +441,15 @@ const en: Record<string, string> = {
   '« {bad} » n’est pas un nom de programme ni un identifiant Flatpak (ex. zoom, us.zoom.Zoom).': '“{bad}” is neither a program name nor a Flatpak ID (e.g. zoom, us.zoom.Zoom).',
   'Programme ou identifiant Flatpak': 'Program or Flatpak ID',
   'Plusieurs valeurs possibles, séparées par des virgules : début du nom du programme (sans casse) ou de l’identifiant Flatpak / Snap. Les processus lancés par l’app sont inclus.': 'Several values allowed, separated by commas: start of the program name (case-insensitive) or of the Flatpak / Snap ID. Processes started by the app are included.',
+  'Accès au micro et capture du son des apps. Sous Windows, seul le micro demande une autorisation, dans les Paramètres Windows.':
+    'Microphone access and app audio capture. On Windows only the microphone needs a permission, in Windows Settings.',
+  'Ex. Ctrl+Alt+S, Ctrl+Shift+Space. La fin d’un appel n’arrête pas l’écoute : bouton, raccourci, icône de la zone de notification ou voix.':
+    'E.g. Ctrl+Alt+S, Ctrl+Shift+Space. Ending a call doesn’t stop listening: use the button, a shortcut, the notification area icon or your voice.',
+  'Indiquez le nom du programme de l’app (ex. zoom.exe).': 'Enter the app’s program name (e.g. zoom.exe).',
+  '« {bad} » n’est pas un nom de programme (ex. zoom.exe).': '“{bad}” is not a program name (e.g. zoom.exe).',
+  'Programme': 'Program',
+  'Plusieurs valeurs possibles, séparées par des virgules : début du nom du programme (sans casse, ex. zoom.exe). Les processus lancés par l’app sont inclus.':
+    'Several values allowed, separated by commas: start of the program name (case-insensitive, e.g. zoom.exe). Processes started by the app are included.',
   "IA locale (comptes rendus)": "Local AI (summaries)",
   "Avec l’IA locale comme agent par défaut, Sténo ne rédige que les comptes rendus : questions, recherches, corrélation, vérification des actions, état des projets et préparation des réunions sont indisponibles. Choisissez un agent IA pour « Recherches et corrélation » et « Notes et récapitulatifs » ci-dessous pour les garder.": "With the local AI as the default agent, Sténo only writes summaries: questions, searches, correlation, action checks, project status and meeting preparation are unavailable. Choose an AI agent for “Searches and correlation” and “Notes and recaps” below to keep them.",
   "Rapide": "Fast",

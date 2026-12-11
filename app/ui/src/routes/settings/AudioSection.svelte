@@ -6,7 +6,7 @@
   import CallApps from './CallApps.svelte';
   import InputDevice from './InputDevice.svelte';
   import { t, tk } from '../../lib/i18n.svelte';
-  import { isLinux, isMac } from '../../lib/platform';
+  import { isLinux, isMac, isWindows } from '../../lib/platform';
   import DesktopShortcuts from '../../lib/components/DesktopShortcuts.svelte';
 
   let { settings = $bindable() }: { settings: Settings } = $props();
@@ -16,7 +16,7 @@
     { id: 'quick_note', label: tk('Note rapide') },
     { id: 'mark', label: tk('Marquer ce moment') },
   ] as const;
-  const FINAL_LANGUAGES = [['auto', tk('Automatique (langue de l’interface)')], ['off', tk('Désactivée (garder le direct)')], ...transcriptionLanguages(isLinux)] as const;
+  const FINAL_LANGUAGES = [['auto', tk('Automatique (langue de l’interface)')], ['off', tk('Désactivée (garder le direct)')], ...transcriptionLanguages(isLinux || isWindows)] as const;
 </script>
 
 <InputDevice bind:settings={settings} />
@@ -35,7 +35,7 @@
       {#each FINAL_LANGUAGES as [v, l] (v)}<option value={v}>{t(l)}</option>{/each}
       {#if unlistedLanguage(settings.audio.final_transcription, FINAL_LANGUAGES)}<option value={settings.audio.final_transcription}>{languageName(settings.audio.final_transcription!)}</option>{/if}
     </select>
-    {#if cannotRetranscribe(settings.audio.final_transcription, isLinux)}<p class="faint small">{t('Sous Linux, la retranscription de fin de réunion ne se fait qu’en français, anglais, espagnol ou allemand : dans cette langue, la réunion garde la transcription du direct.')}</p>{/if}
+    {#if cannotRetranscribe(settings.audio.final_transcription, isLinux || isWindows)}<p class="faint small">{isWindows ? t('Sous Windows, la retranscription de fin de réunion ne se fait qu’en français, anglais, espagnol ou allemand : dans cette langue, la réunion garde la transcription du direct.') : t('Sous Linux, la retranscription de fin de réunion ne se fait qu’en français, anglais, espagnol ou allemand : dans cette langue, la réunion garde la transcription du direct.')}</p>{/if}
 </SettingsRow>
 <SettingsRow label={t('Vocabulaire')} hint={t('Noms de services, d’équipe, produits : aide la transcription.')}>
   <TagInput bind:values={settings.audio.vocabulary} label={t('Vocabulaire')} placeholder="ms-booking, ORION…" />
@@ -45,7 +45,7 @@
       <label class="check toggle"><span>{t('Afficher l’île')}</span><input class="switch" type="checkbox" role="switch" bind:checked={settings.audio.island} /></label>
   </SettingsRow>
 {/if}
-<SettingsRow label={t('Raccourcis globaux')} hint={isLinux ? t('Ex. Ctrl+Alt+S, Super+Shift+Space. La fin d’un appel n’arrête pas l’écoute : bouton, raccourci, icône de la barre d’état ou voix.') : t('Ex. Ctrl+Alt+S, Cmd+Shift+Space. La fin d’un appel n’arrête pas l’écoute : bouton, raccourci, barre d’état ou voix.')}>
+<SettingsRow label={t('Raccourcis globaux')} hint={isLinux ? t('Ex. Ctrl+Alt+S, Super+Shift+Space. La fin d’un appel n’arrête pas l’écoute : bouton, raccourci, icône de la barre d’état ou voix.') : isWindows ? t('Ex. Ctrl+Alt+S, Ctrl+Shift+Space. La fin d’un appel n’arrête pas l’écoute : bouton, raccourci, icône de la zone de notification ou voix.') : t('Ex. Ctrl+Alt+S, Cmd+Shift+Space. La fin d’un appel n’arrête pas l’écoute : bouton, raccourci, barre d’état ou voix.')}>
     {#each SHORTCUTS as sc (sc.id)}
       <label class="sc"><span>{t(sc.label)}</span><input class="input mono" bind:value={settings.audio.shortcuts[sc.id]} /></label>
     {/each}

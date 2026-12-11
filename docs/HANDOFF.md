@@ -153,6 +153,13 @@ AppIndicator icon, clicking on notifications.
   background, as on Linux); the quick panel stays undecorated and transparent, without the
   `popover` effect, and without the window shadow (on an undecorated window Windows draws a 1 px
   border around the transparent area). The island is macOS only.
+- **Interface** (#998): `platform.ts` detects Windows from the user agent (`Windows NT`, WebView2);
+  screens branch on `isLinux` and `isWindows`, so a browser on another system (`other`) keeps the
+  macOS texts. On Windows, Settings → "Micro et son" shows the microphone's privacy setting and the
+  apps' audio, whose buttons open `ms-settings:privacy-microphone` and `ms-settings:sound`; the
+  calendar button is hidden (no calendar source yet); call apps are programs (`zoom.exe`); the
+  end-of-meeting retranscription offers the Canary languages, as on Linux. `?platform=windows`
+  shows it in the mock (Playwright sets a macOS user agent so the other tests keep the Mac texts).
 - **Installer and updates** (#971, not published yet): a per-user NSIS installer
   (`tauri.windows.conf.json`: no administrator prompt, WebView2 download bootstrapper, downgrades
   refused), without an Authenticode signature (`docs/decisions.md`,

@@ -153,6 +153,13 @@ const en: Record<string, string> = {
   'Vérifiez le serveur son et le périphérique choisi dans les réglages du son. Une app confinée (Flatpak, Snap) peut aussi en être empêchée.': 'Check the sound server and the device selected in the sound settings. A sandboxed app (Flatpak, Snap) may also be blocked.',
   'Réglages du son': 'Sound settings',
   'Sous Linux, aucune autorisation n’est à accorder : Sténo capte le micro et le son des apps par le serveur son.': 'On Linux there is nothing to allow: Sténo records the microphone and app audio through the sound server.',
+  'Paramètres de confidentialité': 'Privacy settings',
+  'Paramètres du son': 'Sound settings',
+  'Dans Paramètres Windows → Confidentialité et sécurité → Microphone, activez l’accès au microphone et « Autoriser les applications de bureau à accéder à votre microphone ».':
+    'In Windows Settings → Privacy & security → Microphone, turn on microphone access and “Let desktop apps access your microphone”.',
+  'Vérifiez la sortie audio choisie dans Paramètres Windows → Système → Son.': 'Check the audio output selected in Windows Settings → System → Sound.',
+  'Sous Windows, seul le micro demande une autorisation : Sténo capte le son des apps de l’appel sans autorisation.':
+    'On Windows only the microphone needs a permission: Sténo records the call apps’ audio without one.',
 
   // Projet suggéré
   'Ajouter au projet « {name} »': 'Add to the “{name}” project',

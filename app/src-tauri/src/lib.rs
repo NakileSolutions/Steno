@@ -420,7 +420,12 @@ fn setup(app: &mut tauri::App) -> anyhow::Result<()> {
     tauri::async_runtime::spawn(async move { c.start_background() });
     notify::init(app.handle());
     forward_events(app.handle().clone(), core.clone());
-    tray::setup(app.handle()).context("création de l'icône de la barre des menus")?;
+    let tray = tray::setup(app.handle());
+    #[cfg(target_os = "macos")]
+    let tray = tray.context("création de l'icône de la barre des menus");
+    #[cfg(not(target_os = "macos"))]
+    let tray = tray.context("création de l'icône de la zone de notification");
+    tray?;
     island::setup(app.handle());
     windows::start_sweeping(app.handle());
     // ⌘Q asks first during a meeting, like the menu bar menu's "Quit Sténo".

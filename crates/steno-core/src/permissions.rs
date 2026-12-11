@@ -9,6 +9,9 @@
 //! capture (micro, audio des apps) par le même message ; le cœur y ajoute le serveur son
 //! (PulseAudio, ou PipeWire avec pipewire-pulse), la session graphique (Wayland ou X11) et l'état
 //! des raccourcis globaux, enregistré par l'app (`runtime.app_shortcuts`).
+//!
+//! Windows: only the microphone needs a permission (privacy settings, read by the sidecar). The
+//! settings button opens the matching Windows Settings page (`ms-settings:` addresses).
 
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
@@ -227,8 +230,20 @@ pub(crate) fn settings_url(kind: &str) -> Result<&'static str> {
 #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only used on Linux"))]
 pub(crate) const LINUX_SOUND_SETTINGS: &[(&str, &[&str])] = &[("gnome-control-center", &["sound"]), ("pavucontrol", &[])];
 
+/// Windows: Settings page for the permission (fixed addresses, never given by the UI). The
+/// microphone's privacy page, the sound page for the apps' audio; nothing for the others.
+#[cfg_attr(not(windows), allow(dead_code, reason = "only used on Windows"))]
+pub(crate) fn windows_settings_page(kind: &str) -> Result<&'static str> {
+    check_kind(kind)?;
+    Ok(match kind {
+        "microphone" => "ms-settings:privacy-microphone",
+        "system_audio" => "ms-settings:sound",
+        _ => bail!("aucun réglage à ouvrir pour ce droit sous Windows"),
+    })
+}
+
 /// Ouvre la page des réglages du droit demandé : Réglages Système sur macOS, réglages du son
-/// sous Linux (micro et audio des apps seulement).
+/// sous Linux (micro et audio des apps seulement), Paramètres Windows on Windows (same two).
 pub(crate) fn open_settings(kind: &str) -> Result<()> {
     let url = settings_url(kind)?;
     #[cfg(target_os = "macos")]
@@ -261,7 +276,26 @@ pub(crate) fn open_settings(kind: &str) -> Result<()> {
         }
         bail!("réglages du son introuvables : installez gnome-control-center ou pavucontrol")
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    {
+        let _ = url;
+        let page = windows_settings_page(kind)?;
+        // Explorer hands an `ms-settings:` address to the Settings app and exits; its exit code
+        // says nothing about the page (it is 1 even when the page opens).
+        let explorer = std::env::var_os("SystemRoot")
+            .map_or_else(|| std::path::PathBuf::from("explorer.exe"), |root| std::path::PathBuf::from(root).join("explorer.exe"));
+        let mut child = crate::paths::command(explorer)
+            .arg(page)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         let _ = url;
         bail!("Réglages Système : macOS uniquement")
@@ -280,6 +314,17 @@ mod tests {
         }
         assert!(check_kind("camera").is_err());
         assert!(settings_url("https://exemple.fr").is_err());
+    }
+
+    #[test]
+    fn windows_settings_pages_are_fixed() {
+        assert_eq!(windows_settings_page("microphone").unwrap(), "ms-settings:privacy-microphone");
+        assert_eq!(windows_settings_page("system_audio").unwrap(), "ms-settings:sound");
+        for kind in ["accessibility", "calendar"] {
+            let e = windows_settings_page(kind).unwrap_err().to_string();
+            assert!(e.contains("sous Windows"), "{e}");
+        }
+        assert!(windows_settings_page("camera").unwrap_err().to_string().contains("inconnue"));
     }
 
     #[test]

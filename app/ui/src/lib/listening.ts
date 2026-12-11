@@ -87,9 +87,26 @@ export const LINUX_CALL_APPS: readonly CallApp[] = [
   },
 ];
 
+/**
+ * Default call apps on Windows (copy of `windows_call_apps` in the core): start of the
+ * executable's file name, case-insensitive.
+ */
+export const WINDOWS_CALL_APPS: readonly CallApp[] = [
+  { id: 'teams', name: 'Microsoft Teams', bundles: ['ms-teams', 'teams.exe'], enabled: true, browser: false },
+  { id: 'slack', name: 'Slack', bundles: ['slack.exe'], enabled: true, browser: false },
+  { id: 'zoom', name: 'Zoom', bundles: ['zoom.exe'], enabled: true, browser: false },
+  { id: 'webex', name: 'Webex', bundles: ['webex', 'CiscoCollabHost.exe'], enabled: true, browser: false },
+  { id: 'discord', name: 'Discord', bundles: ['discord.exe', 'vesktop.exe'], enabled: true, browser: false },
+  {
+    id: 'browser', name: tk('Navigateur (Google Meet…)'),
+    bundles: ['chrome.exe', 'msedge.exe', 'firefox.exe', 'brave.exe', 'vivaldi.exe', 'opera.exe'],
+    enabled: false, browser: true,
+  },
+];
+
 /** Apps de visio par défaut du système. */
 export function callAppsFor(p: Platform): readonly CallApp[] {
-  return p === 'linux' ? LINUX_CALL_APPS : MACOS_CALL_APPS;
+  return p === 'linux' ? LINUX_CALL_APPS : p === 'windows' ? WINDOWS_CALL_APPS : MACOS_CALL_APPS;
 }
 
 /** Liste par défaut des apps de visio surveillées, pour le système courant. */
@@ -207,10 +224,11 @@ export function parseBundles(text: string): string[] {
 
 /**
  * Identifiant plausible. macOS : bundle « com.example.app ». Linux : nom d'exécutable
- * (« zoom », « teams-for-linux ») ou identifiant Flatpak (« us.zoom.Zoom »).
+ * (« zoom », « teams-for-linux ») ou identifiant Flatpak (« us.zoom.Zoom »). Windows: executable
+ * file name (« zoom.exe », « ms-teams »).
  */
 export function isValidBundle(b: string, p: Platform = currentPlatform): boolean {
-  if (p === 'linux') return /^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(b);
+  if (p === 'linux' || p === 'windows') return /^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(b);
   return /^[A-Za-z0-9][A-Za-z0-9-]*(\.[A-Za-z0-9][A-Za-z0-9-]*)+$/.test(b);
 }
 
@@ -317,7 +335,7 @@ const KEY_GLYPH: Record<string, string> = {
 };
 const ORDER = ['⌃', '⌥', '⇧', '⌘'];
 
-/** Libellés Linux (et autres systèmes hors Mac) des touches, dans l'ordre usuel. */
+/** Libellés Linux et Windows des touches, dans l'ordre usuel. */
 const KEY_NAME: Record<string, string> = {
   ctrl: 'Ctrl',
   control: 'Ctrl',
@@ -351,12 +369,13 @@ export function globalShortcutsUsable(p: Pick<Permissions, 'session' | 'global_s
 
 /**
  * « Ctrl+Alt+S » → « ⌃⌥S » sur Mac (notation macOS, modificateurs dans l'ordre d'Apple),
- * « Ctrl+Alt+S » sous Linux (noms traduits : « Maj », « Espace »…).
+ * « Ctrl+Alt+S » sous Linux et Windows (noms traduits : « Maj », « Espace »… ; the Super key is
+ * « Win » on Windows).
  */
 export function formatShortcut(accel: string | null | undefined, p: Platform = currentPlatform): string {
   if (!accel?.trim()) return '';
   const parts = accel.split('+').map((x) => x.trim()).filter(Boolean);
-  if (p === 'linux') {
+  if (p === 'linux' || p === 'windows') {
     const mods: string[] = [];
     let key = '';
     for (const x of parts) {
@@ -366,7 +385,7 @@ export function formatShortcut(accel: string | null | undefined, p: Platform = c
       } else key = n ?? (x.length === 1 ? x.toUpperCase() : x);
     }
     mods.sort((a, b) => NAME_ORDER.indexOf(a) - NAME_ORDER.indexOf(b));
-    const label = (k: string) => (TRANSLATED_KEYS.includes(k) ? t(k) : k);
+    const label = (k: string) => (k === 'Super' && p === 'windows' ? 'Win' : TRANSLATED_KEYS.includes(k) ? t(k) : k);
     return [...mods, key].filter(Boolean).map(label).join('+');
   }
   const mods: string[] = [];

@@ -19,7 +19,7 @@ import {
 } from './mock-data';
 import { detectWake, fold } from './wake';
 import { effortLabel, normalizeAgentSettings } from './agents';
-import { isLinux } from './platform';
+import { isLinux, isWindows } from './platform';
 
 // Skill « Sténo » simulé : pas encore installé.
 // `?mcpStale`: Claude Code runs a former `steno` (moved or deleted), and OpenCode is present.
@@ -2377,6 +2377,12 @@ export function createMockBackend(): Backend {
               fix: 'Paramètres → Clavier → Raccourcis personnalisés : « /usr/bin/steno-app --toggle » (démarrer/arrêter l’écoute), « /usr/bin/steno-app --aside » (aparté), « /usr/bin/steno-app --note » (note rapide).',
             },
           ]
+        : isWindows
+        ? [
+            { name: 'Windows', status: 'ok', message: 'Windows 11 (build 26100)', fix: null },
+            { name: 'Micro', status: 'ok', message: 'autorisé', fix: null },
+            { name: 'Audio du système', status: 'ok', message: 'autorisé', fix: null },
+          ]
         : [
             { name: 'Microphone', status: 'ok', message: 'Autorisé.', fix: null },
             { name: 'Audio du système', status: 'warn', message: 'Pas encore demandé.', fix: 'Démarrez une réunion : macOS affichera la demande « Enregistrement audio du système ».' },
@@ -2392,6 +2398,9 @@ export function createMockBackend(): Backend {
       return items;
     },
     get_permissions: () => {
+      // Windows: the sidecar reports the microphone's privacy setting; an app's sound and window
+      // titles need no permission, and there is no calendar source yet.
+      if (isWindows) return { ...permissions, system_audio: 'granted', accessibility: 'granted', calendar: 'unknown', available: true, platform: 'windows' };
       if (!isLinux) return { ...permissions, available: true, platform: 'macos' };
       // `?session=x11`: an X11 session where the app registered its global shortcuts.
       const x11 = typeof location !== 'undefined' && new URLSearchParams(location.search).get('session') === 'x11';

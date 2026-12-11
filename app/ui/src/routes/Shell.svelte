@@ -34,6 +34,7 @@
   import Projects from './Projects.svelte';
   import Settings from './Settings.svelte';
   import { t, tn } from '../lib/i18n.svelte';
+  import { modKey } from '../lib/platform';
 
   // ---- Barre latérale : déployée / réduite (mémorisé), aperçu flottant au survol du bord ----
   const storage = (() => {
@@ -119,8 +120,6 @@
     paletteOpen = true;
   }
 
-  const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
-  const modKey = isMac ? '⌘' : 'Ctrl+';
 
   const section = $derived(router.route.parts[0] ?? 'meetings');
   const currentMeeting = $derived(section === 'meetings' ? router.route.parts[1] : undefined);

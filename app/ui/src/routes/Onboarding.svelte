@@ -18,12 +18,12 @@
   import WakeTest from './settings/WakeTest.svelte';
   import Permissions from '../lib/components/Permissions.svelte';
   import { t, tk, tn } from '../lib/i18n.svelte';
-  import { isLinux } from '../lib/platform';
+  import { isLinux, isWindows } from '../lib/platform';
   import DesktopShortcuts from '../lib/components/DesktopShortcuts.svelte';
 
   const STEPS = [
     // Linux : pas de droits à accorder ; l'étape montre le son et les raccourcis du bureau.
-    { id: 'permissions', label: isLinux ? tk('Son et raccourcis') : tk('Permissions macOS'), icon: 'shield' },
+    { id: 'permissions', label: isLinux ? tk('Son et raccourcis') : isWindows ? tk('Micro et son') : tk('Permissions macOS'), icon: 'shield' },
     { id: 'agent', label: tk('Agent IA'), icon: 'agent' },
     { id: 'repos', label: tk('Dépôts'), icon: 'folder' },
     { id: 'connectors', label: tk('Connecteurs'), icon: 'plug' },
@@ -242,6 +242,11 @@
           <Permissions />
           <DesktopShortcuts shortcuts={settings.audio.shortcuts} />
           <p class="small faint">{t('Vous retrouverez ces informations dans Réglages → Son et raccourcis.')}</p>
+        {:else if STEPS[step].id === 'permissions' && isWindows}
+          <h1>{t('Micro et son')}</h1>
+          <p class="lead">{t('Sténo capte votre micro et le son de l’app de l’appel (Teams, Slack, Zoom…). Windows demande seulement que les applications de bureau aient accès au micro. Il n’écoute que lorsque vous démarrez l’écoute.')}</p>
+          <Permissions />
+          <p class="small faint">{t('Vous retrouverez ces informations dans Réglages → Micro et son.')}</p>
         {:else if STEPS[step].id === 'permissions'}
           <h1>{t('Permissions macOS')}</h1>
           <p class="lead">{t('Sténo a besoin du micro et de l’audio du système (pour entendre l’app de l’appel : Teams, Slack, Zoom…) ; l’accessibilité lui permet de lire le titre de l’appel. Il n’écoute que lorsque vous démarrez l’écoute.')}</p>
@@ -327,7 +332,7 @@
         {/if}
         {#if STEPS[step].id === 'permissions'}
           <label class="check toggle login">
-            <span>{t('Ouvrir Sténo à l’ouverture de session')}<span class="faint small block">{isLinux ? t('Sténo démarre dans la barre d’état, sans fenêtre. Il n’écoute que lorsque vous démarrez l’écoute.') : t('Sténo démarre dans la barre des menus, sans fenêtre. Il n’écoute que lorsque vous démarrez l’écoute.')}</span></span>
+            <span>{t('Ouvrir Sténo à l’ouverture de session')}<span class="faint small block">{isLinux ? t('Sténo démarre dans la barre d’état, sans fenêtre. Il n’écoute que lorsque vous démarrez l’écoute.') : isWindows ? t('Sténo démarre dans la zone de notification, sans fenêtre. Il n’écoute que lorsque vous démarrez l’écoute.') : t('Sténo démarre dans la barre des menus, sans fenêtre. Il n’écoute que lorsque vous démarrez l’écoute.')}</span></span>
             <input class="switch" type="checkbox" role="switch" bind:checked={settings.profile.launch_at_login} />
           </label>
         {/if}

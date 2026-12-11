@@ -19,6 +19,7 @@
   import { stopNow } from '../stop.svelte';
   import Icon from './Icon.svelte';
   import { t, tn } from '../i18n.svelte';
+  import { modKey } from '../platform';
 
   type Item = PaletteItem & { run: () => void | Promise<void> };
 
@@ -37,8 +38,7 @@
   let found = $state<MeetingSummary[]>([]);
   let seq = 0;
 
-  const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
-  const mod = isMac ? '⌘' : 'Ctrl+';
+  const mod = modKey;
 
   $effect(() => {
     if (open && el && !el.open) {

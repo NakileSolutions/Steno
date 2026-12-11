@@ -24,7 +24,7 @@
   import { version } from '../../package.json';
   const SITE = 'https://getsteno.app';
   import { t } from '../lib/i18n.svelte';
-  import { isLinux, modKey } from '../lib/platform';
+  import { isLinux, isWindows, modKey } from '../lib/platform';
   import DesktopShortcuts from '../lib/components/DesktopShortcuts.svelte';
 
   let settings = $state<Settings | null>(null);
@@ -203,6 +203,9 @@
               <p class="muted">{t('Serveur son et capture audio. Sous Linux, aucune autorisation n’est à accorder.')}</p>
               <Permissions />
               <DesktopShortcuts shortcuts={settings.audio.shortcuts} always />
+            {:else if isWindows}
+              <p class="muted">{t('Accès au micro et capture du son des apps. Sous Windows, seul le micro demande une autorisation, dans les Paramètres Windows.')}</p>
+              <Permissions />
             {:else}
               <p class="muted">{t('Droits accordés à Sténo par macOS. Un droit refusé ne peut être rétabli que dans les Réglages Système.')}</p>
               <Permissions />

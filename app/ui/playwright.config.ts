@@ -108,6 +108,9 @@ try {
 
 const desktop = {
   ...devices['Desktop Chrome'],
+  // 'Desktop Chrome' reports Windows: the interface would show its Windows texts. The tests and
+  // the screenshots show the Mac app; `?platform=linux` or `?platform=windows` tests the others.
+  userAgent: devices['Desktop Chrome'].userAgent.replace(/\(Windows NT [^)]*\)/, '(Macintosh; Intel Mac OS X 10_15_7)'),
   viewport: { width: 1440, height: 900 },
   locale: 'fr-FR',
   timezoneId: 'Europe/Paris',

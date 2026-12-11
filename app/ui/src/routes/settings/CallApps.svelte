@@ -5,7 +5,7 @@
   import { callAppId, callAppName, isBuiltinCallApp, isValidBundle, parseBundles } from '../../lib/listening';
   import Icon from '../../lib/components/Icon.svelte';
   import { t } from '../../lib/i18n.svelte';
-  import { isLinux } from '../../lib/platform';
+  import { isLinux, isWindows } from '../../lib/platform';
   import { refocusList } from '../../lib/ui.svelte';
 
   let { settings = $bindable() }: { settings: Settings } = $props();
@@ -42,12 +42,16 @@
     if (!bundles.length)
       return void (error = isLinux
         ? t('Indiquez le nom du programme ou l’identifiant Flatpak de l’app (ex. zoom, us.zoom.Zoom).')
-        : t('Indiquez l’identifiant de bundle de l’app (ex. com.example.app).'));
+        : isWindows
+          ? t('Indiquez le nom du programme de l’app (ex. zoom.exe).')
+          : t('Indiquez l’identifiant de bundle de l’app (ex. com.example.app).'));
     const bad = bundles.find((b) => !isValidBundle(b));
     if (bad)
       return void (error = isLinux
         ? t('« {bad} » n’est pas un nom de programme ni un identifiant Flatpak (ex. zoom, us.zoom.Zoom).', { bad })
-        : t('« {bad} » n’est pas un identifiant de bundle (ex. com.example.app).', { bad }));
+        : isWindows
+          ? t('« {bad} » n’est pas un nom de programme (ex. zoom.exe).', { bad })
+          : t('« {bad} » n’est pas un identifiant de bundle (ex. com.example.app).', { bad }));
     settings.audio.call_apps.push({ id: newId, name: n, bundles, enabled: true, browser: false });
     cancel();
   }
@@ -92,12 +96,14 @@
       <div class="grow col">
         <div class="inputs">
           <label class="col"><span class="small muted">{t('Nom')}</span><input class="input" bind:this={nameInput} bind:value={name} maxlength="120" placeholder="Google Chat" oninput={() => (error = '')} /></label>
-          <label class="col"><span class="small muted">{isLinux ? t('Programme ou identifiant Flatpak') : t('Identifiant de bundle')}</span><input class="input mono" bind:value={bundleText} placeholder={isLinux ? 'zoom, us.zoom.Zoom' : 'com.example.app'} spellcheck="false" autocapitalize="off" oninput={() => (error = '')} /></label>
+          <label class="col"><span class="small muted">{isLinux ? t('Programme ou identifiant Flatpak') : isWindows ? t('Programme') : t('Identifiant de bundle')}</span><input class="input mono" bind:value={bundleText} placeholder={isLinux ? 'zoom, us.zoom.Zoom' : isWindows ? 'zoom.exe' : 'com.example.app'} spellcheck="false" autocapitalize="off" oninput={() => (error = '')} /></label>
         </div>
         <p class="tiny faint">
           {#if name.trim()}{t('Identifiant :')} <code>{newId}</code> · {/if}{isLinux
             ? t('Plusieurs valeurs possibles, séparées par des virgules : début du nom du programme (sans casse) ou de l’identifiant Flatpak / Snap. Les processus lancés par l’app sont inclus.')
-            : t('Plusieurs préfixes possibles, séparés par des virgules. Les processus auxiliaires dont le bundle commence ainsi sont inclus.')}
+            : isWindows
+              ? t('Plusieurs valeurs possibles, séparées par des virgules : début du nom du programme (sans casse, ex. zoom.exe). Les processus lancés par l’app sont inclus.')
+              : t('Plusieurs préfixes possibles, séparés par des virgules. Les processus auxiliaires dont le bundle commence ainsi sont inclus.')}
         </p>
         {#if error}<p class="aerr small" role="alert">{error}</p>{/if}
         <div class="row">

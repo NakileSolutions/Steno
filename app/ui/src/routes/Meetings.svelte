@@ -14,7 +14,7 @@
   import Translated from '../lib/components/Translated.svelte';
   import MeetingDetail from './MeetingDetail.svelte';
   import { i18n, t, tn } from '../lib/i18n.svelte';
-  import { isLinux } from '../lib/platform';
+  import { isLinux, isWindows } from '../lib/platform';
   import { pickable, projectName, projects } from '../lib/projects.svelte';
   import { askShareSelection, pickStenoFile } from '../lib/stenoFiles.svelte';
   import { pickRecording } from '../lib/recordingImport.svelte';
@@ -191,7 +191,7 @@
       toastError(e);
     }
   }
-  const calendarDenied = $derived(!isLinux && upcoming?.calendar === 'denied');
+  const calendarDenied = $derived(!isLinux && !isWindows && upcoming?.calendar === 'denied');
 
   // A planned meeting shown under « À venir » is not repeated in its day. The others stay in
   // their day: those that match a filter (« À venir » is hidden then), and those planned more
@@ -365,7 +365,8 @@
           {#if upcoming && !upcoming.planned.length && !freeEvents.length}
             <p class="faint small upempty">{t('Aucune réunion à venir.')}</p>
           {/if}
-          {#if upcoming && upcoming.calendar !== 'granted' && !(isLinux && upcoming.calendar === 'unavailable')}
+          <!-- Windows has no calendar source yet: nothing to connect. -->
+          {#if upcoming && !isWindows && upcoming.calendar !== 'granted' && !(isLinux && upcoming.calendar === 'unavailable')}
             <button class="btn ghost sm cal" onclick={connectCalendar}><Icon name="calendar" size={13} />{calendarDenied ? t('Autoriser l’accès au calendrier dans les Réglages Système') : t('Afficher les réunions de mon calendrier')}</button>
           {/if}
         </div>

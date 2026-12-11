@@ -18,6 +18,7 @@ static TABLE: &[(&str, &str)] = &[
     ("chargement des réglages", "loading the settings"),
     ("lecture de l'état de l'assistant de démarrage", "reading the onboarding state"),
     ("création de l'icône de la barre des menus", "creating the menu bar icon"),
+    ("création de l'icône de la zone de notification", "creating the notification area icon"),
     (
         "la base de données {} a été écrite par une version plus récente de Sténo (schéma {}, cette version connaît jusqu'au {}) : vos données sont intactes ; réinstallez la version plus récente pour les retrouver",
         "the database {} was written by a newer version of Sténo (schema version {}, this version knows up to {}): your data is unchanged; install the newer version again to use it",
@@ -514,6 +515,7 @@ static TABLE: &[(&str, &str)] = &[
     ("impossible d'ouvrir les Réglages Système", "cannot open System Settings"),
     ("Réglages Système : macOS uniquement", "System Settings: macOS only"),
     ("aucun réglage à ouvrir pour ce droit sous Linux", "there is no setting to open for this permission on Linux"),
+    ("aucun réglage à ouvrir pour ce droit sous Windows", "there is no setting to open for this permission on Windows"),
     (
         "réglages du son introuvables : installez gnome-control-center ou pavucontrol",
         "sound settings not found: install gnome-control-center or pavucontrol",

@@ -9,6 +9,7 @@
   import { t, tk } from '../../lib/i18n.svelte';
   import { secondsDuration } from '../../lib/format';
   import { toastError } from '../../lib/ui.svelte';
+  import { isLinux, isWindows } from '../../lib/platform';
 
   let { settings = $bindable() }: { settings: Settings } = $props();
   let builtins = $state<ReportTemplate[]>([]);
@@ -86,7 +87,7 @@
     </select>
 </SettingsRow>
 
-<SettingsRow label={t('À l’arrêt de l’écoute')} hint={t('Après l’arrêt, une fenêtre propose de compléter puis de rédiger le compte rendu, maintenant ou plus tard ; elle s’ouvre aussi après un arrêt depuis la barre de menus, l’encoche, un raccourci ou la voix. Jamais pour une réunion confidentielle.')}>
+<SettingsRow label={t('À l’arrêt de l’écoute')} hint={isLinux ? t('Après l’arrêt, une fenêtre propose de compléter puis de rédiger le compte rendu, maintenant ou plus tard ; elle s’ouvre aussi après un arrêt depuis l’icône de la barre d’état, un raccourci ou la voix. Jamais pour une réunion confidentielle.') : isWindows ? t('Après l’arrêt, une fenêtre propose de compléter puis de rédiger le compte rendu, maintenant ou plus tard ; elle s’ouvre aussi après un arrêt depuis l’icône de la zone de notification, un raccourci ou la voix. Jamais pour une réunion confidentielle.') : t('Après l’arrêt, une fenêtre propose de compléter puis de rédiger le compte rendu, maintenant ou plus tard ; elle s’ouvre aussi après un arrêt depuis la barre de menus, l’encoche, un raccourci ou la voix. Jamais pour une réunion confidentielle.')}>
     <label class="check toggle"><span>{t('Proposer contexte, documents et format à l’arrêt')}</span><input class="switch" type="checkbox" role="switch" bind:checked={settings.report.ask_context_on_stop} /></label>
 </SettingsRow>
 

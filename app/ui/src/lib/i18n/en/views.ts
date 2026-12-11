@@ -462,6 +462,10 @@ const en: Record<string, string> = {
   'Son et raccourcis': 'Sound and shortcuts',
   'Sténo capte votre micro et le son de l’app de l’appel (Teams, Slack, Zoom…) par le serveur son, sans autorisation à accorder. Il n’écoute que lorsque vous démarrez l’écoute.': 'Sténo records your microphone and the call app’s audio (Teams, Slack, Zoom…) through the sound server, with nothing to allow. It only listens when you start listening.',
   'Vous retrouverez ces informations dans Réglages → Son et raccourcis.': 'You’ll find this again in Settings → Sound and shortcuts.',
+  'Micro et son': 'Microphone and sound',
+  'Sténo capte votre micro et le son de l’app de l’appel (Teams, Slack, Zoom…). Windows demande seulement que les applications de bureau aient accès au micro. Il n’écoute que lorsque vous démarrez l’écoute.':
+    'Sténo records your microphone and the call app’s audio (Teams, Slack, Zoom…). Windows only needs desktop apps to have microphone access. It only listens when you start listening.',
+  'Vous retrouverez ces informations dans Réglages → Micro et son.': 'You’ll find this again in Settings → Microphone and sound.',
 
   // Projets
   'Projets': 'Projects',
@@ -546,6 +550,8 @@ const en: Record<string, string> = {
   'Transcription en direct, retranscription de fin de réunion et compte rendu. S’applique aussi aux comptes rendus régénérés.': 'Live transcription, end-of-meeting retranscription and summary. Also applies to regenerated summaries.',
   'Sous Linux, la retranscription de fin de réunion ne se fait qu’en français, anglais, espagnol ou allemand : dans cette langue, la réunion garde la transcription du direct.':
     'On Linux, the end-of-meeting retranscription only works in French, English, Spanish or German: in this language, the meeting keeps its live transcript.',
+  'Sous Windows, la retranscription de fin de réunion ne se fait qu’en français, anglais, espagnol ou allemand : dans cette langue, la réunion garde la transcription du direct.':
+    'On Windows, the end-of-meeting retranscription only works in French, English, Spanish or German: in this language, the meeting keeps its live transcript.',
 
   'Cette réunion fait-elle partie du projet « {name} » ?': 'Is this meeting part of the “{name}” project?',
   'Ajouter au projet': 'Add to project',

@@ -1309,6 +1309,68 @@ test.describe('Linux', () => {
   });
 });
 
+// Windows (`?platform=windows`, issue #998): no screen talks about macOS, the Mac, System
+// Settings, the menu bar, the notch, the Dock or the Finder.
+const MAC_WORDING = /macOS|Réglages Système|barre des menus|barre de menus|encoche|\bDock\b|Finder|\bdu Mac\b|\ble Mac\b|⌘/;
+
+async function expectNoMacWording(page: Page, where: string) {
+  const text = (await page.locator('body').textContent()) ?? '';
+  expect(text.match(MAC_WORDING)?.[0], `${where}: ${text.match(new RegExp(`.{0,80}${MAC_WORDING.source}.{0,80}`))?.[0]}`).toBeUndefined();
+}
+
+test.describe('Windows', () => {
+  test('onboarding: microphone and sound, Windows Settings, no macOS wording', async ({ page }) => {
+    await page.goto('/?platform=windows#/onboarding');
+    await expect(page.getByRole('heading', { name: 'Micro et son' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Permissions macOS' })).toHaveCount(0);
+    const perms = page.locator('.perms');
+    await expect(perms.getByText('Audio des apps', { exact: true })).toBeVisible();
+    await expect(perms.getByText('Accessibilité', { exact: true })).toHaveCount(0);
+    await expect(perms.getByText('Calendriers', { exact: true })).toHaveCount(0);
+    await expect(perms.getByRole('button', { name: 'Paramètres de confidentialité' })).toBeVisible();
+    await expect(perms.getByRole('button', { name: 'Paramètres du son' })).toBeVisible();
+    let step = 1;
+    for (; step <= 6; step++) {
+      await expect(page.getByText(`Étape ${step} sur 6`)).toBeVisible();
+      await expectNoMacWording(page, `onboarding step ${step}`);
+      const next = page.getByRole('button', { name: 'Suivant' });
+      if (!(await next.isVisible()) || !(await next.isEnabled())) break;
+      await next.click();
+    }
+    expect(step).toBe(6);
+  });
+
+  test('settings: every section without macOS wording; call apps are programs', async ({ page }) => {
+    for (const section of ['agent', 'repos', 'connectors', 'correlation', 'reports', 'voice', 'audio', 'permissions', 'privacy', 'updates', 'profile', 'import']) {
+      await page.goto(`/?platform=windows#/settings?section=${section}`);
+      await expect(page.locator('.credit')).toBeVisible();
+      await expect(page.locator('.skel')).toHaveCount(0);
+      await expectNoMacWording(page, `settings ${section}`);
+    }
+    await page.goto('/?platform=windows#/settings?section=permissions');
+    await expect(page.getByRole('heading', { name: 'Micro et son' })).toBeVisible();
+
+    await page.goto('/?platform=windows#/settings?section=audio');
+    const apps = page.getByRole('group', { name: 'Apps de visio' });
+    await expect(apps.getByText(/ms-teams/)).toBeVisible();
+    await expect(apps.getByText('FaceTime')).toHaveCount(0);
+    await apps.getByRole('button', { name: 'Ajouter une app' }).click();
+    await apps.getByLabel('Nom').fill('Jitsi');
+    await apps.getByLabel('Programme', { exact: true }).fill('jitsi-meet.exe');
+    await apps.getByRole('button', { name: 'Ajouter', exact: true }).click();
+    await expect(apps.getByText('jitsi-meet.exe', { exact: true })).toBeVisible();
+    // The end-of-meeting model only takes French, English, Spanish and German, as on Linux.
+    await expect(page.locator('#final-tr option', { hasText: 'Italien' })).toHaveCount(0);
+  });
+
+  test('meetings: no calendar access through System Settings', async ({ page }) => {
+    await page.goto('/?platform=windows#/meetings');
+    await expect(page.getByRole('region', { name: 'Liste des réunions' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /calendrier/ })).toHaveCount(0);
+    await expectNoMacWording(page, 'meetings');
+  });
+});
+
 test.describe('Linux : panneau de la barre d’état', () => {
   test.use({ viewport: { width: 360, height: 520 } });
 
