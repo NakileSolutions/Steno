@@ -25,6 +25,9 @@ public enum StenoAudioMain {
       steno-audio --list-devices                    liste les micros et sorties avec leur UID
                                                      (valeurs de input_device / set_input / play)
       steno-audio --prefetch-models                 télécharge et prépare les modèles (make install)
+      steno-audio --job                             runs one post-meeting job (diarize, retranscribe,
+                                                     transcribe_file) read on stdin, then exits; started
+                                                     by the protocol mode itself
       steno-audio --version
 
     Apps connues de --apps : \(WatchedApp.catalog.map(\.id).joined(separator: ", ")) (par défaut : teams).
@@ -50,6 +53,9 @@ public enum StenoAudioMain {
         switch args.first ?? "" {
         case "":
             runProtocol()
+
+        case "--job":
+            runJob()
 
         case "--version":
             print(SidecarInfo.version)
@@ -143,10 +149,55 @@ public enum StenoAudioMain {
     /// Sources de signaux gardées en vie pendant toute l'exécution.
     private static var signalSources: [DispatchSourceSignal] = []
 
+    /// Reads stdin on a thread of its own, one trimmed line at a time, then `.endOfFile`.
+    private static func readInputs() -> AsyncStream<Input> {
+        let inputs = AsyncStream<Input>.makeStream(bufferingPolicy: .unbounded)
+        let reader = Thread {
+            while let line = readLine(strippingNewline: true) {
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { inputs.continuation.yield(.line(trimmed)) }
+            }
+            inputs.continuation.yield(.endOfFile)
+            inputs.continuation.finish()
+        }
+        reader.name = "steno.audio.stdin"
+        reader.stackSize = 1 << 20
+        reader.start()
+        return inputs.stream
+    }
+
+    /// `--job` (`JobProcess`): the first line is the job, the next ones may cancel it
+    /// (`cancel_file`). Exits once the job answered, or when the sidecar is gone (end of stdin).
+    @available(macOS 14.2, *)
+    private static func runJob() {
+        let output = Output()
+        let controller = Controller(output: output)
+        let inputs = readInputs()
+        Task {
+            var started = false
+            for await input in inputs {
+                switch input {
+                case let .line(line) where !started:
+                    started = true
+                    Task {
+                        await controller.runJob(line: line)
+                        output.drain()
+                        exit(0)
+                    }
+                case let .line(line):
+                    await controller.handle(line: line)
+                case .endOfFile:
+                    output.drain()
+                    exit(0)
+                }
+            }
+        }
+    }
+
     @available(macOS 14.2, *)
     private static func runProtocol() {
         let output = Output()
-        let controller = Controller(output: output)
+        let controller = Controller(output: output, jobProgram: JobProcess.sidecar())
         // Core gone: stop the capture cleanly (segments flushed, WAV files closed) before exiting.
         output.onBroken = {
             Task { await controller.shutdown(reason: "stdout closed") }

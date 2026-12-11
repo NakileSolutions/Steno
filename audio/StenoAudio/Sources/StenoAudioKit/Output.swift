@@ -29,16 +29,29 @@ final class Output {
         queue.async { [self] in
             guard !broken else { return }
             do {
-                let line = try Output.encodeLine(message)
-                if !writer(line) {
-                    broken = true
-                    Log.warn("stdout fermé : le cœur ne lit plus, arrêt du sidecar")
-                    guard let onBroken else { exit(0) }
-                    onBroken()
-                }
+                deliver(try Output.encodeLine(message))
             } catch {
                 Log.error("encodage JSON impossible : \(error)")
             }
+        }
+    }
+
+    /// Sends a line already encoded (a message from a job process, `JobProcess`), in order with
+    /// the other messages.
+    func sendEncoded(_ line: Data) {
+        queue.async { [self] in
+            guard !broken else { return }
+            deliver(line)
+        }
+    }
+
+    /// On `queue`: writes one line; a broken stdout stops the sidecar.
+    private func deliver(_ line: Data) {
+        if !writer(line) {
+            broken = true
+            Log.warn("stdout fermé : le cœur ne lit plus, arrêt du sidecar")
+            guard let onBroken else { exit(0) }
+            onBroken()
         }
     }
 

@@ -171,6 +171,13 @@ process (`SidecarProcess::spawn` in `crates/steno-core/src/sidecar.rs`, through
 `paths::async_command`), writes commands to stdin and reads stdout line by line; stderr is copied
 into `steno.log`. Closing stdin (or sending `{"cmd":"shutdown"}`) stops the sidecar cleanly.
 
+The post-meeting jobs (`diarize`, `retranscribe`, `transcribe_file`) run in a short-lived child of
+the sidecar, `steno-audio --job` (`JobProcess.swift`): the sidecar hands it the command line (and
+`cancel_file`), copies its messages to its own stdout unchanged, and answers the job's error itself
+if the child dies without answering. The memory of the models (up to 1.6 GB) goes back to the
+system when the child exits; freed in a long-lived process, macOS's allocator kept most of it
+(issue #1002, `docs/spikes.md` S5). Nothing changes for the core: same protocol, same messages.
+
 The `Info.plist` of **Steno.app** (`app/src-tauri/Info.plist`) must contain the same usage
 descriptions as `audio/StenoAudio/Info.plist`: `NSMicrophoneUsageDescription`,
 `NSAudioCaptureUsageDescription`, `NSCalendarsFullAccessUsageDescription` and
@@ -361,6 +368,7 @@ End of stdin stops the sidecar.
 | `Protocol.swift` | messages in both directions (Codable), watched apps (`WatchedApp`), device selection (`DeviceSelection`), `bad_command` errors, ISO 8601 timestamps |
 | `Output.swift` | serialized stdout output (one line per message), stderr logs, utilities |
 | `Controller.swift` | command handling, capture lifecycle |
+| `JobProcess.swift` | post-meeting jobs in a child process (`--job`), so their memory goes back to the system |
 | `CaptureSession.swift` | microphone + tap + two channels, tap recreation (processes appeared or changed), aside, levels |
 | `ChannelPipeline.swift` | per channel: stream gaps, WAV, VAD, segmenter, ASR, hallucination filter, vocabulary |
 | `CallMonitor.swift` | watched apps (every 2 s): processes per app, debounced call state per app, window reading (accessibility) |

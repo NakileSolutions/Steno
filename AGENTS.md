@@ -229,6 +229,9 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
   shared pages twice: measure with `footprint` (`docs/spikes.md`, S5). Windows are created on
   demand and destroyed once left hidden (`app/src-tauri/src/windows.rs`); never look one up with
   `get_webview_window` and assume it exists.
+- Memory freed on macOS 26 mostly stays in the process's footprint: malloc keeps the pages and
+  `malloc_zone_pressure_relief` gives nothing back. A job that loads a large model once in a while
+  runs in a short-lived process instead (the sidecar's `steno-audio --job`, `JobProcess.swift`).
 
 ## Skills
 

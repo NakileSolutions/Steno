@@ -23,7 +23,7 @@
 | S2 ASR | 🟡 mostly fine on a Mac | FluidAudio integration (Parakeet TDT v3, Silero VAD) behind a protocol; `--spike-transcribe` | Latency and French/English mixing are not right yet: measure both (latency against the < 1 s per sentence target); compare WhisperKit if needed |
 | S3 Agents | ✅ Claude Code · ⏳ Codex | `claude` 2.1.345: options and `--effort` checked, `steno doctor --live` passes; read-only policy tested end to end with a fake `claude` that actually calls the hook. `codex` 0.175.0: arguments accepted (resume argument order fixed, `--disable apps` added), no live run (login expired). `agy` 1.5.29: not read-only (`docs/adapters.md`) | Codex: a live `steno doctor --live`, an answer, an `exec resume` follow-up; then switch it to supported |
 | S4 Workstation | ✅ passed on a Mac | `steno doctor` shows the permission state reported by the sidecar and the steps to follow | Nothing |
-| S5 Footprint | ✅ passed on a Mac (after windows on demand) | Tauri app compiled and launched on Linux (Xvfb) with the real core | Measure again after a day of meetings; profile the WebKit growth, the sidecar and the core after a meeting (see S5) |
+| S5 Footprint | ✅ passed on a Mac (after windows on demand) | Tauri app compiled and launched on Linux (Xvfb) with the real core | Measure again after a day of meetings; profile the WebKit growth and the core's peak; the sidecar's post-meeting jobs now run in a child process (see S5) |
 | S6 Windows (issue #946) | 🟡 conditional go: desk study + speech models measured on GitHub Windows runners | Nothing run on a Windows laptop | Teams desktop capture on a real Windows 11 machine, code-signing identity (see S6) |
 
 ## S1 — Capture
@@ -136,12 +136,40 @@ destroyed (a minimised one stays).
 | Main window open | core 43 MB + its WebKit processes |
 | Main window closed, after 5 min | 52 MB (core 41 MB, sidecar 5 MB, WebKit Networking 6 MB): the window and its WebContent process are gone, the GPU process exits soon after |
 
+### Core and sidecar after meetings (11 December 2026, issue #1002)
+
+Version 0.11.1 after 2 days and 3 meetings, idle: core 79 MB (peak 1224 MB), sidecar 72 MB (peak
+1662 MB). `heap` on both processes:
+
+- **Sidecar**: 27 MB of live data for 50 MB of dirty `MALLOC_SMALL` and 8 MB of `MALLOC_LARGE`.
+  The models are released (no Core ML or Canary object left), but **macOS's allocator keeps the
+  freed pages**. Replayed by hand (`retranscribe` of 60 sentences, `diarize`, `transcribe_file` of
+  a 6-minute made-up recording, three times, release build), the idle sidecar went from 5 MB to
+  **669 MB**, with 4 to 7 MB of live data. A retranscription alone left 675 MB until the next job
+  happened to reuse it; the kernel takes some back slowly (647 → 508 MB in 3 minutes).
+  `malloc_zone_pressure_relief` returns nothing on macOS 26 (checked with a small C program:
+  600 MB freed in 2 MB blocks stay in the footprint).
+  **Fix**: these three jobs run in a short-lived child, `steno-audio --job`
+  (`audio/StenoAudio/README.md`), whose memory goes back to the system when it exits. Same
+  replay: the sidecar stays at **6 MB** (5.3 MB at start), the jobs take as long as before (Canary
+  loads in about 1 s), and their peak is now in the child.
+- **Sidecar, devices**: Core Audio keeps about 14 small objects in the process each time an audio
+  device appears or disappears (`HALC_ShellPlugIn::_ReconcileDeviceList`, Apple's code). On the
+  Mac measured, an output device came and went every 11 s: 21,700 `devices` changes in 2 days,
+  about 300,000 small blocks (7 MB). Not fixed: it is inside Core Audio.
+- **Core**: the peak did not come back with `make simulate` (peak 8 MB), and the memory is
+  returned: 47 MB of live data for 51 MB of dirty `MALLOC_SMALL`. Of those 47 MB, 27 MB are 78
+  blocks of exactly 352 KB, mostly swapped out (rarely touched), of unknown origin: the signed app
+  cannot be attached to, so this needs a development build run with `MallocStackLogging=1` and
+  `malloc_history` after a few real meetings.
+
 ### Still to look at
 
 - Why a webview grows to 387 MB over a day (probably the interface keeping data or listeners;
   take a Web Inspector heap snapshot of the main window after a meeting).
-- The sidecar keeps 151 MB after a meeting, and the core 111 MB: check that the models and the
-  meeting buffers are released when listening stops.
+- The core's 1.2 GB peak and its 78 blocks of 352 KB (see above).
+- The memory the live capture (Parakeet, VAD) leaves in the sidecar after `stop`: not measured
+  (no capture from a terminal); measure the sidecar's footprint after a real meeting.
 - Measure again after a full day of meetings with this version.
 
 ## S6 — Windows (issue #946)

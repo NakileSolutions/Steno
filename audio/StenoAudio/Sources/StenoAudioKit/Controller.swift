@@ -32,17 +32,27 @@ actor Controller {
     /// Records the microphone for a wake-word test outside a capture: seconds, microphone UID
     /// (nil = system default). Replaced in tests.
     private let recordMic: (Double, String?) async throws -> [Float]
+    /// Program and arguments that run a post-meeting job (`diarize`, `retranscribe`,
+    /// `transcribe_file`) in a child process (`JobProcess`); nil runs them in this process (job
+    /// process itself, tests).
+    private let jobProgram: (URL, [String])?
+    /// The job processes running, stopped with the sidecar.
+    private var jobProcesses: [ObjectIdentifier: JobProcess] = [:]
+    /// The job process of the file being transcribed, which `cancel_file` reaches.
+    private var fileProcess: JobProcess?
 
     init(output: Output, backend: SpeechBackend = FluidAudioBackend(),
          microphone: MicrophoneAuthorization = .system,
          recordMic: @escaping (Double, String?) async throws -> [Float] = { seconds, device in
              try await MicRecorder.record(seconds: seconds, inputDevice: device)
-         })
+         },
+         jobProgram: (URL, [String])? = nil)
     {
         self.output = output
         self.models = SpeechModels(backend: backend)
         self.microphone = microphone
         self.recordMic = recordMic
+        self.jobProgram = jobProgram
     }
 
     /// Démarrage : `ready`, `permissions`, `devices`, surveillance des apps et des
@@ -96,7 +106,11 @@ actor Controller {
     func handle(line: String) async {
         switch CommandParser.parse(line) {
         case let .success(command):
-            await handle(command)
+            if let jobProgram, !shuttingDown, let failure = Self.jobFailure(command) {
+                startJobProcess(command, line: line, program: jobProgram, failure: failure)
+            } else {
+                await handle(command)
+            }
         case let .failure(error):
             Log.warn("commande rejetée : \(error.message)")
             output.send(.error(code: .badCommand, message: error.message, recoverable: true))
@@ -182,6 +196,7 @@ actor Controller {
             if let job = fileJob, job.requestId == requestId {
                 Log.info("file transcription cancelled")
                 job.cancel.cancel()
+                fileProcess?.send(Self.cancelLine(requestId))
             } else {
                 // Nothing running under that id (already over): the core still gets its answer.
                 output.send(.error(code: .fileCancelled, message: FileImportError.cancelled.description, recoverable: true))
@@ -410,6 +425,98 @@ actor Controller {
         output.send(.retranscription(meetingId: meetingId, items: result))
     }
 
+    // MARK: Job processes
+
+    /// The error sent when the job process of `command` ends without answering; nil for a
+    /// command that is not a post-meeting job.
+    static func jobFailure(_ command: Command) -> (code: ErrorCode, message: String)? {
+        let why = "le processus de travail s'est arrêté sans répondre"
+        switch command {
+        case .diarize: return (.diarizeFailed, "Diarisation impossible : \(why)")
+        case .retranscribe: return (.retranscribeFailed, "Retranscription impossible : \(why)")
+        case .transcribeFile: return (.fileFailed, FileImportError.failed(why).description)
+        default: return nil
+        }
+    }
+
+    static func cancelLine(_ requestId: String) -> String {
+        let object = ["cmd": "cancel_file", "request_id": requestId]
+        guard let data = try? JSONSerialization.data(withJSONObject: object) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Runs a post-meeting job in a child process (`JobProcess`), so that its memory goes back to
+    /// the system once it ends. Same rules as in this process: one file at a time, the capture's
+    /// files complete before they are read, the live models gone before the job's come in.
+    private func startJobProcess(_ command: Command, line: String, program: (URL, [String]),
+                                 failure: (code: ErrorCode, message: String)) {
+        var request: FileTranscriptionRequest?
+        if case let .transcribeFile(r) = command {
+            guard fileJob == nil else {
+                output.send(.error(code: .fileFailed,
+                                   message: "Transcription du fichier impossible : un autre fichier est en cours.",
+                                   recoverable: true))
+                return
+            }
+            fileJob = (r.requestId, CancelFlag())
+            request = r
+        }
+        let job = JobProcess(executable: program.0, arguments: program.1)
+        jobProcesses[ObjectIdentifier(job)] = job
+        if request != nil { fileProcess = job }
+        Task { await self.runJobProcess(job, line: line, request: request, failure: failure) }
+    }
+
+    private func runJobProcess(_ job: JobProcess, line: String, request: FileTranscriptionRequest?,
+                               failure: (code: ErrorCode, message: String)) async {
+        if request == nil, let pendingStop {
+            await pendingStop.value
+        }
+        if session == nil {
+            await models.unload()
+        }
+        let output = self.output
+        var answered = false
+        do {
+            answered = try await job.run(command: line) { output.sendEncoded($0) }
+        } catch {
+            Log.error("job process could not start: \(error)")
+        }
+        jobProcesses[ObjectIdentifier(job)] = nil
+        if let request {
+            if fileProcess === job { fileProcess = nil }
+            fileJob = nil
+            // Left behind by a job process that crashed.
+            let wav = URL(fileURLWithPath: request.audioDir, isDirectory: true)
+                .appendingPathComponent(FileTranscriptionRequest.decodedFile)
+            try? FileManager.default.removeItem(at: wav)
+        }
+        if !answered, !shuttingDown {
+            output.send(.error(code: failure.code, message: failure.message, recoverable: true))
+        }
+    }
+
+    /// In the job process (`steno-audio --job`): runs the job of `line` and returns once it
+    /// answered. `cancel_file` reaches it through `handle(line:)` meanwhile.
+    func runJob(line: String) async {
+        switch CommandParser.parse(line) {
+        case let .success(.diarize(meetingId, audioDir, file)):
+            await diarize(meetingId: meetingId, audioDir: audioDir, file: file)
+        case let .success(.retranscribe(meetingId, audioDir, language, vocabulary, items)):
+            await retranscribe(meetingId: meetingId, audioDir: audioDir, language: language,
+                               vocabulary: vocabulary, items: items)
+        case let .success(.transcribeFile(request)):
+            let cancel = CancelFlag()
+            fileJob = (request.requestId, cancel)
+            await transcribeFile(request, cancel: cancel)
+        case .success:
+            output.send(.error(code: .badCommand, message: "steno-audio --job : commande de travail attendue",
+                               recoverable: false))
+        case let .failure(error):
+            output.send(.error(code: .badCommand, message: error.message, recoverable: false))
+        }
+    }
+
     // MARK: Fichiers
 
     /// `transcribe_file`: decode, transcribe by excerpt, diarize; one `file_done` or one `file_*`
@@ -528,6 +635,9 @@ actor Controller {
         monitor.stop()
         deviceWatcher.stop()
         feedback.stop()
+        for job in jobProcesses.values {
+            job.terminate()
+        }
         if let s = session {
             session = nil
             await runWithTimeout(seconds: 5) { await s.stop() }
