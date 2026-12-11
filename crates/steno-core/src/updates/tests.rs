@@ -278,10 +278,12 @@ fn release_builds_cannot_write_to_the_release() {
     assert_eq!(builds.len(), 4, "{builds:?}");
     assert!(builds.iter().all(|l| l.contains("--locked")), "{builds:?}");
     assert!(makefile.contains("cargo build --release -p steno-cli --locked"), "make cli");
-    // The Windows job builds without make: each of its builds is locked too.
+    // The Windows job builds the sidecar and the local AI helper with make (checked above), and
+    // the CLI and the app itself: each of those builds is locked too.
     let windows = workflow_job(release, "windows").replace("\\\n", " ");
+    assert!(windows.contains("make sidecar llm PROFILE=release"), "{windows}");
     let builds: Vec<&str> = windows.lines().filter(|l| l.contains("cargo build") || l.contains("tauri build")).collect();
-    assert_eq!(builds.len(), 4, "{builds:?}");
+    assert_eq!(builds.len(), 2, "{builds:?}");
     assert!(builds.iter().all(|l| l.contains("--locked")), "{builds:?}");
 }
 

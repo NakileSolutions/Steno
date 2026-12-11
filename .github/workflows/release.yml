@@ -239,11 +239,11 @@ jobs:
   # (app/src-tauri/tauri.windows.conf.json) with the audio sidecar, the local AI helper and the
   # `steno` CLI.
   # OFF BY DEFAULT: it runs only when the repository variable WINDOWS_RELEASE is "true"
-  # (RELEASING.md, "Windows package"). Keep it off until the Windows audio sidecar exists (#961:
-  # this job builds it, and fails without it) and until the pull request that publishes the first
-  # Windows package adds the Windows docs (SECURITY.md, README.md, README.fr.md) and the preview
-  # label of the release notes (docs/decisions.md, D-005). When it is on, `attach` and
-  # `draft-complete` require its package like the other two.
+  # (RELEASING.md, "Windows package"). Keep it off until capture has been checked on a real
+  # Windows 11 machine (#958) and until the pull request that publishes the first Windows package
+  # adds the Windows docs (SECURITY.md, README.md, README.fr.md) and the preview label of the
+  # release notes (docs/decisions.md, D-005). When it is on, `attach` and `draft-complete` require
+  # its package like the other two.
   # The installer carries no Authenticode signature (D-005: no signCommand). Like the other
   # packages, it is attested here and listed in the SHA256SUMS the maintainer signs; install.ps1
   # and the in-app update refuse it unless both check out.
@@ -275,18 +275,15 @@ jobs:
           # The newest 26.x, not the one cached on the runner: security releases apply at once.
           node-version: 26
           check-latest: true
+      # The Makefile's targets (Git Bash), so that the build flags live in one place. `make
+      # sidecar` builds crates/steno-audio-windows with +crt-static and an explicit `--target`
+      # (sherpa-onnx's Windows libraries use the static C runtime; the flag stays off the build
+      # scripts and the rest of the workspace) into binaries/steno-audio-<triple>.exe; `make llm`
+      # builds the local AI helper for AVX2 CPUs (2013 and later) into
+      # binaries/steno-llm-<triple>.exe.
       - name: Build the audio sidecar, the local AI helper and the CLI
         run: |
-          TRIPLE=$(rustc -vV | sed -n 's/host: //p')
-          mkdir -p app/src-tauri/binaries
-          # The Windows audio sidecar (#961). Adjust the crate and binary names to the sidecar's
-          # when it lands.
-          cargo build --release -p steno-audio-windows --locked
-          cp target/release/steno-audio-windows.exe "app/src-tauri/binaries/steno-audio-$TRIPLE.exe"
-          # The same CPU flags as `make llm` (AVX2 CPUs, 2013 and later).
-          GGML_AVX=ON GGML_AVX2=ON GGML_FMA=ON GGML_F16C=ON GGML_BMI2=ON GGML_SSE42=ON \
-            cargo build --release -p steno-llm --locked
-          cp target/release/steno-llm-runner.exe "app/src-tauri/binaries/steno-llm-$TRIPLE.exe"
+          make sidecar llm PROFILE=release
           cargo build --release -p steno-cli --locked
       - name: Build the installer
         run: |
@@ -329,10 +326,26 @@ jobs:
           "./$FILE" /S
           test -f "$DIR/steno-app.exe" && test ! -e "$DATA/steno-app.exe" \
             || { echo "::error::a second install did not go to $DIR"; exit 1; }
+          # Nothing of Sténo may still run here (each `--version` above must exit): a running
+          # program keeps its file locked and the uninstaller would leave it. `/FO`, not `//FO`:
+          # MSYS_NO_PATHCONV leaves it as it is. The list is read first, so that a failing
+          # tasklist fails the step instead of looking like no process.
+          for _ in $(seq 15); do
+            PROCS=$(tasklist /FO CSV /NH)
+            grep -qi '"steno' <<<"$PROCS" || break
+            sleep 2
+          done
+          if grep -i '"steno' <<<"$PROCS"; then
+            echo "::error::a Sténo process is still running before the uninstall"; exit 1
+          fi
           # The uninstaller copies itself elsewhere and returns at once: wait for it.
           "$DIR/uninstall.exe" /S
           for _ in $(seq 60); do test -f "$DIR/steno-app.exe" || break; sleep 2; done
-          test ! -f "$DIR/steno-app.exe" || { echo "::error::the silent uninstall left the app in place"; exit 1; }
+          if test -f "$DIR/steno-app.exe"; then
+            echo "Left in $DIR:"; ls -la "$DIR"
+            echo "Processes:"; tasklist /FO CSV /NH | grep -iE '"(steno|un_|uninstall|au_)' || true
+            echo "::error::the silent uninstall left the app in place"; exit 1
+          fi
           echo "$PLANTED" | sha256sum --check --strict \
             || { echo "::error::the silent uninstall touched the data folder ($DATA)"; exit 1; }
           echo "file=$FILE" >> "$GITHUB_OUTPUT"

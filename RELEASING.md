@@ -88,10 +88,10 @@ the hash check out.
 
 To turn it on, in this order:
 
-1. The Windows audio sidecar exists (#961): the job builds it (`cargo build -p
-   steno-audio-windows`, copied to `binaries/steno-audio-<triple>.exe`); adjust those two lines to
-   its real crate and binary names. Try the job first from a pull request: with the variable on,
-   the dry run builds, installs silently, starts and uninstalls the installer on a Windows runner.
+1. Capture has been checked on a real Windows 11 machine (#958). The job builds the audio
+   sidecar (`crates/steno-audio-windows`) and the local AI helper with the Makefile's `make
+   sidecar llm` (Git Bash). Try the job first from a pull request: with the variable on, the dry run
+   builds, installs silently, starts and uninstalls the installer on a Windows runner.
 2. The pull request that publishes the first Windows package adds what D-005 asks: a Windows
    paragraph in `SECURITY.md` → *Signing*, a Windows section in the installation part of
    `README.md` and `README.fr.md` (what SmartScreen shows and how to go on, Smart App Control may
