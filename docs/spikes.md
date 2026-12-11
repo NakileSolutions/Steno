@@ -105,6 +105,21 @@ The `etime` filter keeps processes started in the last ten minutes: check that t
 started with the app (other apps have their own). `footprint` sometimes leaves processes out when
 given many: run it again with the missing PIDs.
 
+Sténo's own WebKit processes, whatever their age, are the ones in its XPC domain:
+
+```bash
+P=$(pgrep -x steno-app)                     # the installed app
+for pid in $(launchctl print pid/$P | awk '/com.apple.WebKit\.[A-Za-z]+\.[0-9A-F-]+$/ && $1 > 0 {print $1}'); do
+  footprint -p $pid | grep -E 'Footprint:|phys_footprint_peak'
+done
+```
+
+`footprint -p <pid>` without `grep` also gives the breakdown: `WebKit malloc` (JavaScript and
+DOM), `Owned physical footprint (unmapped) (graphics)` (layer and tile surfaces).
+
+A webview that is entirely covered by other windows is not painted, so its footprint says
+nothing about what it costs on screen: keep the window visible while measuring.
+
 ### Results (4 December 2026, Apple M4 Max, macOS 26.6.1)
 
 **Version 0.9.0, just started** (window closed, no meeting, after 2 min): 174 MB, target missed.
@@ -163,10 +178,52 @@ Version 0.11.1 after 2 days and 3 meetings, idle: core 79 MB (peak 1224 MB), sid
   cannot be attached to, so this needs a development build run with `MallocStackLogging=1` and
   `malloc_history` after a few real meetings.
 
+### Main window's webview during and after meetings (11 December 2026, issue #1001)
+
+Reported: version 0.11.1 after 2 days and 3 meetings (about 1 h 30 of listening), main window open,
+no meeting live: WebContent 147 MB (peak 628 MB), GPU 55 MB (peak 379 MB).
+
+Reproduced with a development build (own bundle identifier and `STENO_HOME`, made-up data), the
+sample daily replayed at 20× by `steno replay`, a wrapper adding a `level` line every 250 ms as the
+real sidecar does, and meetings started and stopped with `steno-app --toggle`:
+
+| Main window, Live screen | WebContent | GPU |
+|---|---|---|
+| Open, no meeting | 73 MB | 19 MB |
+| Meeting, window visible, after 30 s | 189 MB (peak 374 MB) | 245 MB |
+| Same meeting, after 5 min | 181 MB | 255 MB |
+| 1 min after the stop | 158 MB | 30 MB |
+| Meeting, window covered by other windows | 52 to 66 MB | 218 MB |
+
+During the visible meeting, WebContent held 97 MB of `WebKit malloc` and 76 MB of graphics in 531
+regions (layer and tile surfaces). What was found:
+
+- **The cost is painting the Live screen, not data.** The same meeting with the window covered
+  stays at 52 to 66 MB: the sound levels (4 `steno://live` events a second) and the sentences reach
+  the page but nothing is painted.
+- **No JavaScript leak.** In Chromium against the real core (`steno serve`), after a forced
+  garbage collection the heap stays at 7.5 MB and the page at 11,900 DOM nodes and 65 listeners
+  once the sentences stop; both drop after the stop. In headless WebKit, 60 rounds of meetings
+  list → report → transcript → Live stay at about 130 MB, and fall to 66 MB after 30 s idle.
+- **GPU process**: about 300 MB (243 MB of graphics) as soon as anything on the page repaints
+  continuously (the clock ticks every second in the sidebar and on the Live screen), with or
+  without the waveform or any CSS animation, and back to about 30 MB after the meeting. This
+  looks like WebKit's pool of reusable surfaces (up to 256 MB) rather than a leak.
+- Ruled out by measurement: `will-change` on the waveform's bars, `animation-fill-mode: both` on
+  sentences and list rows, the level events (ignored by the page, or not listened to at all).
+- Headless WebKit (Playwright) against `steno serve` grows about 4 MB a minute during a meeting
+  even when the page does not listen to the events: this comes from its event stream
+  (`EventSource`), which the app does not use (Tauri evaluates each event as a script), so it says
+  nothing about the app.
+
+Not fixed. Next step: on a Mac whose screen can be given to the test for half an hour, keep the
+development build's main window visible on the Live screen during a meeting and hide parts of the
+page one at a time (Web Inspector, `display: none`) to find what holds the 531 surfaces.
+
 ### Still to look at
 
-- Why a webview grows to 387 MB over a day (probably the interface keeping data or listeners;
-  take a Web Inspector heap snapshot of the main window after a meeting).
+- Which part of the Live screen keeps about 100 MB of surfaces and memory in the main window's
+  WebContent process while a meeting is shown, and about 90 MB after it (see #1001 above).
 - The core's 1.2 GB peak and its 78 blocks of 352 KB (see above).
 - The memory the live capture (Parakeet, VAD) leaves in the sidecar after `stop`: not measured
   (no capture from a terminal); measure the sidecar's footprint after a real meeting.

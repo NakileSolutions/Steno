@@ -226,7 +226,9 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 - Memory on macOS: each webview is a separate WebKit process (`com.apple.WebKit.WebContent`,
   plus `GPU` and `Networking`) whose parent is launchd, not Steno.app, and a hidden window keeps
   its webview and the whole interface in memory. `ps` RSS misses those processes and counts
-  shared pages twice: measure with `footprint` (`docs/spikes.md`, S5). Windows are created on
+  shared pages twice: measure with `footprint` (`docs/spikes.md`, S5); `launchctl print
+  pid/<steno-app pid>` lists Sténo's own WebKit processes, and a window covered by others is not
+  painted, so measure it visible. Windows are created on
   demand and destroyed once left hidden (`app/src-tauri/src/windows.rs`); never look one up with
   `get_webview_window` and assume it exists.
 - Memory freed on macOS 26 mostly stays in the process's footprint: malloc keeps the pages and
