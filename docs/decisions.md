@@ -383,3 +383,100 @@ maintainer chose to keep Antigravity, labelled experimental, knowing this (2026-
 
 Issues #1008, #1010; pull request #1015 (the check). D-002 (agents that read the whole disk) and
 D-001. Decided by the maintainer.
+
+---
+
+## D-009 — A company may host its own Sténo server; the Sténo project operates none
+
+- **Date**: 2026-12-11 (the rule), 2026-12-12 (licence, repository, design)
+- **Status**: accepted
+- **Replaces**: "no Sténo server" in rule 3 of `AGENTS.md`, and the reading of rule 2
+  ("Sténo never publishes anything") that forbids the app itself to send a meeting anywhere.
+  Once implemented, and only for users who connect Sténo to such a server: the sentences
+  "No Sténo server, no account" and "nothing is sent anywhere" of `README.md`, `README.fr.md`,
+  `SECURITY.md` and `docs/contracts.md`.
+
+### Context
+
+Sharing goes through `.steno` files that the user passes on by their own means. That does not
+fit a company whose teams want shared projects, access rights and their own sign-in. The
+maintainer wants a server that the company hosts itself, so that nothing goes through the
+Sténo project: « tout serait à la fois en local pour les enregistrements mais également sur un
+cloud propre à l'entreprise qu'on hébergerait même pas et aucune donnée ne transiterait depuis
+nous ». Rule 3 says "no Sténo server". Asked whether that rule may be reworded as "no server
+operated by the project", the maintainer answered « Ok pour le changement de la règle »
+(2026-12-11), and asked for « partage sur le cloud de l'entreprise directement depuis le client
+Sténo via un bouton ».
+
+### Decision
+
+1. The Sténo project still operates **no server**, receives no data and collects no telemetry.
+2. A company may host a **Sténo server on its own infrastructure**. The app talks to it directly,
+   at the address set on the computer. Nothing passes through the project, and the server never
+   calls the project.
+3. **Audio never goes to that server**: capture, transcription and kept audio stay on the
+   computer. The rest of rule 3 is unchanged.
+4. The app sends a meeting or a project to that server **on the user's action** (a button in the
+   app). Rule 2 is unchanged for the agent, which only reads.
+5. Sténo keeps working **without any server and without an account**: connecting to one is a
+   choice.
+6. Intended scope, each part specified in its own issue: sign-in through the company's identity
+   provider, teams, read and write rights on projects, adding and removing people, subscription
+   to projects with a periodic fetch (every 30 minutes or more) and a manual sync, the company's
+   own AI, and a web interface for employees and administrators.
+7. The project does **not sell** the server (« Je souhaite pas commercialiser cette solution »):
+   no licence key, and no paid edition.
+8. The server may be published under a licence that is **not open source**, so that nobody else
+   sells it (« On peut sortir de l'open source pour le serveur »). The licence is **PolyForm
+   Shield 1.0.0**, confirmed by the maintainer on 2026-12-12. The app and the existing code stay
+   under MIT, and the app never depends on the server's code.
+9. The server lives in a **public repository of its own**, from its first commit, so that each
+   repository has one licence.
+10. A **confidential** meeting or project is never sent to the server, and an aside never is, as
+    for `.steno` files today.
+11. The company's own AI is an AI call that leaves the computer: it never gets a confidential
+    meeting or project. D-001 is unchanged, and only the local model may summarize one.
+12. By default the app sends the summary, the decisions and the actions. The **transcript** goes
+    only when the user ticks it, and an administrator can forbid it.
+13. Managing rights gives **no access to content**: an administrator reads a project only as one
+    of its members, and the server keeps a log of who read or shared what.
+14. When a person is removed from a project, the server stops serving it to them, and the app
+    deletes the copies it fetched at the next sync. The documentation says that this does not
+    undo an export made before.
+
+Points 10 to 14 and the design below were proposed to the maintainer and validated on 2026-12-12
+(« je valide tout »). The design is specified in the server's repository:
+
+- a store of `.steno` files with sign-in and rights, not a real-time sync;
+- people and groups come from the company's identity provider, and the server maps groups to
+  three roles per project (reader, contributor, owner), with adding by hand for small teams;
+- a meeting recorded by several colleagues is recognised and attached, not duplicated;
+- the server hands out team settings, which can only narrow, as a settings import does today;
+- a read-only MCP server on the server, filtered by each person's rights;
+- at first, only the author changes what they shared;
+- the company's AI in two places: on the computer, to write summaries without an agent CLI, and
+  on the server, to answer questions about shared meetings within the asker's rights;
+- the employee web view reuses the app's interface to read, search and ask, never to record;
+  the administrator view is new;
+- order of work: server, sign-in, projects and roles, sharing and sync; then the employee web
+  view; then administration; then the AI on the server and the agents' access.
+
+Not decided here: how the server is packaged, and how it reuses the app's interface from the
+other repository.
+
+### Consequences
+
+- `AGENTS.md`, rules 2 and 3, are reworded by the pull request that adds this entry.
+- `README.md`, `README.fr.md`, `SECURITY.md`, `docs/contracts.md` and the project's website keep
+  their current text, which describes what the code does, until the server exists. The pull
+  requests that implement it update them.
+- Each guarantee gets a test when it is implemented: audio is never sent, a confidential meeting
+  is never sent, a transcript is not sent unless ticked, nothing is sent without the user's
+  action, and the app contacts no host other than the configured server for this feature.
+- The server is a network service with authentication: it needs its own section in `SECURITY.md`
+  and a threat model before a first release.
+
+### Related
+
+D-001 (confidential meetings). Server repository: `GetSteno/Steno-Server`. No issue yet. Decided
+by the maintainer.

@@ -88,10 +88,13 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
    1.5.29): it can write files on the computer although Sténo asks for read-only, the interface and
    `steno doctor` warn when it is chosen, and no other agent is exempt (`docs/decisions.md`, D-008).
    Any change that weakens this policy (tool allowlist, MCP denials, call budget, readable
-   repositories) must be explicitly requested and tested.
-3. **Audio never leaves the computer**; no telemetry, no Sténo server. Only text is sent, and only
-   to the agent the user picked. A confidential meeting or project makes **no AI call that leaves
-   the computer** (only the local model may summarize it: `docs/decisions.md`, D-001).
+   repositories) must be explicitly requested and tested. The app itself may send a meeting or a
+   project to a server hosted by the user's company, on the user's action only (D-009).
+3. **Audio never leaves the computer**; no telemetry, no server operated by the Sténo project (a
+   company may host its own: `docs/decisions.md`, D-009; audio never goes there). Only text is
+   sent, and only to the agent the user picked. A confidential meeting or project makes **no AI
+   call that leaves the computer** (only the local model may summarize it: `docs/decisions.md`,
+   D-001).
 4. **Listening never starts or stops on its own** (the end of a call does not stop it).
 5. **The core is the only writer to the database.** Every write goes through `steno-core`;
    no other code writes SQL. The `steno` CLI embeds the same core: `ask` and `jobs --run` queue
