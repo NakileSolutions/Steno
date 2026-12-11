@@ -22,6 +22,9 @@ prepares the PR and stops there, unless the maintainer explicitly asks for more.
    agent): `scripts/sign-release.sh X.Y.Z` checks the tag and attestations, signs
    `SHA256SUMS`, attaches it with `SHA256SUMS.sig` and publishes. Never run it for them.
 6. A published tag is never moved or deleted: if something is wrong, release the next version.
+7. Once the release is published, a small PR with its data folder:
+   `fixtures/data-folders/generate.sh vX.Y.Z` (builds the tagged CLI, plays the made-up scenario,
+   writes `fixtures/data-folders/vX.Y.Z/`). `cargo test -p steno-cli --test data_folders` must pass.
 
 Reminder: installed apps update themselves, whether they came from the prebuilt package
 (`scripts/install.sh`, the `.deb`) or from source (`make install`): a broken release reaches

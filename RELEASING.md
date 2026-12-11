@@ -74,6 +74,16 @@ public API, every 6 hours) and offer to install it:
 5. **Check** the published release: both packages, both `.sigstore.json` files, `install.sh` and
    `SHA256SUMS` / `SHA256SUMS.sig` are there, and the notes read well. The notes are shown in Settings → Updates; edit them on GitHub if
    needed (the text can change, the files and the tag cannot).
+6. **Keep this version's data folder**, in a small pull request once the release is published:
+   ```sh
+   fixtures/data-folders/generate.sh v0.5.0
+   ```
+   The script builds the tagged `steno` CLI and plays a made-up scenario with it (sample
+   meeting, confidential meeting, project, settings, `.steno` export); the result goes to
+   `fixtures/data-folders/v0.5.0/`. `crates/steno-cli/tests/data_folders.rs` opens every such
+   folder with the current core, so a later change that loses data written by this version
+   fails CI. A folder is never regenerated: it stands for what that version's users have on
+   disk.
 
 ## Windows package (off for now)
 

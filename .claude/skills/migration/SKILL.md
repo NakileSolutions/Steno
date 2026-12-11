@@ -24,6 +24,9 @@ with no data loss. The database is `steno.db` in the data folder
 5. Test: a test that opens a database, applies every migration and checks the new column;
    plus the perf test if search is affected
    (`cargo test -p steno-core --release --test perf -- --ignored`).
+   Then `cargo test -p steno-cli --test data_folders`: it opens the data folders written by
+   released versions (`fixtures/data-folders/`) and checks the migrated schema equals a new
+   install's and the user's data and settings still read back.
 
 ## Settings
 

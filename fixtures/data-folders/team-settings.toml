@@ -1,0 +1,13 @@
+# Team settings imported by generate.sh: values that differ from the defaults, in fields every
+# released version knows. The test checks the current core still reads them.
+[report]
+ask_context_on_stop = false
+context_delay_s = 45
+
+[[report.templates]]
+id = "retro-orion"
+name = "Rétro ORION"
+instructions = "Ce qui a marché, ce qui a coincé, ce qu'on change."
+
+[updates]
+check = false
