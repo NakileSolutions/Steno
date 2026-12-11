@@ -44,11 +44,13 @@ pub(crate) fn default_threads() -> u32 {
 }
 
 pub(crate) fn backend() -> Result<LlamaBackend> {
-    let mut backend = LlamaBackend::init().map_err(|e| anyhow!("llama.cpp backend: {e}"))?;
+    // Silenced before the backend starts: on a Mac, starting it sets up the Metal device and
+    // compiles its shaders, about 45 log lines that would otherwise reach stderr, which the core
+    // keeps in its errors. `LlamaBackend::void_logs` only applies once the backend is up.
     if std::env::var_os("STENO_LLM_DEBUG").is_none() {
-        backend.void_logs();
+        llama_cpp_2::send_logs_to_tracing(llama_cpp_2::LogOptions::default().with_logs_enabled(false));
     }
-    Ok(backend)
+    LlamaBackend::init().map_err(|e| anyhow!("llama.cpp backend: {e}"))
 }
 
 pub(crate) fn load_model(backend: &LlamaBackend, path: &Path) -> Result<LlamaModel> {

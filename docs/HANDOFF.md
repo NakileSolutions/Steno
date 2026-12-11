@@ -309,8 +309,14 @@ after a day of meetings). The list below keeps what each spike covers.
 (llama.cpp), catalogue of downloadable models (`agent/local-models.json`, checksum verified),
 capability gating (`agent_capabilities`: greyed-out buttons with their reason, API refusal
 `Unavailable` / HTTP 409, voice commands refused, native menu), doctor estimate. Verified on
-Linux x86-64 (CPU); not yet run on a Mac (Metal) — to check: `make app` with the Metal build,
-speed of a summary, signing of `steno-llm` inside the bundle.
+Linux x86-64 (CPU) and on an Apple M4 Max (Metal, #1007): `make llm` / `make app` build the
+helper with Metal (system frameworks only), the helper of the installed app runs under the
+hardened runtime with `Steno.entitlements` as it is, the 3B model downloads from the catalogue
+with its checksum checked, and the 45-min daily is summarized in 0.8 min (about 1,140 tokens/s
+read, 69 written, 1.9 GB peak `footprint`, little CPU): `docs/local-model.md`, "Apple Silicon".
+The helper no longer writes llama.cpp's Metal start-up log (about 50 lines) to stderr, which the
+core keeps in its errors. Still to check: app responsiveness while a summary runs, on a base
+M1 / M2 and with the 8B default model; whether the local AI stays "experimental" in 1.0.
 Confidential meetings and projects (D-001): summary by the local AI only, setting
 `privacy.confidential_local_summary` (on by default), local-only runs checked on the resolved
 adapter right before they start (`confidential_meeting_summary_is_local_only`,

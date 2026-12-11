@@ -84,5 +84,21 @@ The 8B and 14B entries are not measured on this machine (too slow on a shared 4-
 measurements.
 
 Machine: shared Linux x86-64 VM, 4 cores (AVX2), 15 GB, no GPU, other jobs running (load
-average 4 to 7): the times are an upper bound. An Apple Silicon Mac (Metal) is expected to be
-several times faster; to measure before a release.
+average 4 to 7): the times are an upper bound.
+
+### Apple Silicon (Metal), issue #1007
+
+Apple M4 Max (14 CPU cores, 36 GB), macOS 26, helper built by `make llm` (Metal, every layer on
+the GPU), Ministral 3 3B (Q4_K_M) downloaded from Settings' catalogue (SHA-256 checked):
+
+| Measure | Result |
+|---|---|
+| Whole pipeline, 45-min daily (`local_eval`) | **0.8 min**, score 79.2 / 100 (sections 1, decisions 1, actions 0.67, owners 0.5, due dates 1, precision 0.67), gates passed |
+| One generation: 11,116 tokens read, 1,122 written | 26.6 s: about 1,140 tokens/s read, 69 tokens/s written |
+| Peak memory of the helper (`footprint`) | about 1.7 GB for one generation, 1.9 GB during the pipeline |
+| CPU used by the helper | 2.8 s of CPU for 26.6 s: the GPU does the work, the app keeps its cores |
+| Helper of the installed app (hardened runtime, `Steno.entitlements`) | same run, Metal used: no extra entitlement needed |
+
+`steno doctor` estimates about 2 minutes for this model: its rates are those of an M1-class GPU
+(`local_model::estimate_minutes`), so on a recent chip with many GPU cores the real time is
+shorter. The 8B and 14B models, and base M1 / M2 chips, are not measured yet.
