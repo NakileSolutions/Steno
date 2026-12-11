@@ -16,4 +16,6 @@
 - [ ] Made-up data only: no real names, meeting content, personal paths, keys or tokens.
 - [ ] Every new user-facing string has its English translation.
 - [ ] Docs updated in this pull request (README, `docs/contracts.md`) where behavior changes.
+- [ ] A change to a stable interface (`docs/contracts.md`, Compatibility) is named above and keeps
+      compatibility (additions only).
 - [ ] Commits are signed.

@@ -41,6 +41,11 @@ description: Checks to run before opening or updating a pull request on Sténo �
    - new UI text → French source + English translation in `app/ui/src/lib/i18n/en/`;
    - API command added or changed → `api-command` skill;
    - schema or setting changed → `migration` skill;
+   - stable interface changed (`docs/contracts.md`, Compatibility: `.steno` files, project
+     templates, `steno mcp` tools, `steno` CLI commands, options, exit codes and JSON outputs,
+     `steno-app` actions, team and saved settings, export file names and YAML header) → say so in
+     the PR description, and keep compatibility: additions only, nothing renamed or removed (mark
+     it deprecated instead), files and settings from earlier 1.x versions still read;
    - user-visible behavior changed → `README.md` and `README.fr.md`; interface changed → `docs/contracts.md`.
      Both READMEs keep the same `##` / `###` headings in the same order: compare
      `grep '^##' README.md` with `grep '^##' README.fr.md`.

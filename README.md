@@ -706,6 +706,10 @@ Component interfaces are described in [`docs/contracts.md`](docs/contracts.md), 
 [`docs/adapters.md`](docs/adapters.md), the original plan in [`PLAN.md`](PLAN.md), the project
 status in [`docs/HANDOFF.md`](docs/HANDOFF.md).
 
+What Sténo 1.x keeps stable for your scripts and tools (`.steno` files, the MCP server's tools,
+the `steno` CLI, team settings, exports) and what stays internal (the HTTP backend, the sidecar
+protocol, the database schema): [`docs/contracts.md`, Compatibility](docs/contracts.md#compatibility).
+
 ## FAQ
 
 **Why does the installer sign the app on my Mac?** Sténo has no Apple developer account, so the

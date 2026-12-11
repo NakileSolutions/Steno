@@ -758,6 +758,11 @@ Les interfaces entre composants sont décrites dans [`docs/contracts.md`](docs/c
 les CLI d'agent dans [`docs/adapters.md`](docs/adapters.md), le plan initial dans
 [`PLAN.md`](PLAN.md), l'état du projet dans [`docs/HANDOFF.md`](docs/HANDOFF.md).
 
+Ce que Sténo 1.x garde stable pour vos scripts et vos outils (fichiers `.steno`, outils du
+serveur MCP, CLI `steno`, réglages d'équipe, exports) et ce qui reste interne (backend HTTP,
+protocole du sidecar, schéma de la base) : [`docs/contracts.md`, Compatibility](docs/contracts.md#compatibility)
+(en anglais).
+
 ## FAQ
 
 **Pourquoi l'installeur signe-t-il l'app sur mon Mac ?** Sténo n'a pas de compte développeur
