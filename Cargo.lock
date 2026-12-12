@@ -4848,7 +4848,7 @@ checksum = "ff7589a1859b09232522bb9edf076ca7fcf14ded96685d3fa629db73023ffbb7"
 
 [[package]]
 name = "steno-app"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
@@ -4873,7 +4873,7 @@ dependencies = [
 
 [[package]]
 name = "steno-audio-common"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "bzip2 0.5.2",
@@ -4897,7 +4897,7 @@ dependencies = [
 
 [[package]]
 name = "steno-audio-linux"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -4916,7 +4916,7 @@ dependencies = [
 
 [[package]]
 name = "steno-audio-windows"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -4931,7 +4931,7 @@ dependencies = [
 
 [[package]]
 name = "steno-cli"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -4958,7 +4958,7 @@ dependencies = [
 
 [[package]]
 name = "steno-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -4996,7 +4996,7 @@ dependencies = [
 
 [[package]]
 name = "steno-llm"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "llama-cpp-2",
@@ -5006,7 +5006,7 @@ dependencies = [
 
 [[package]]
 name = "steno-protocol"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "jiff 1.0.3",
  "serde",
