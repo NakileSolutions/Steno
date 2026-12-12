@@ -1,5 +1,10 @@
 <p align="center"><img src="app/src-tauri/icons/128x128.png" width="96" alt=""></p>
 
+> [!IMPORTANT]
+> **Sténo a déménagé vers [GetSteno/Steno](https://github.com/GetSteno/Steno).** Ce dépôt est
+> archivé à la version 1.0.1, qui fait passer les applications installées au nouveau dépôt : les
+> issues, les pull requests et les nouvelles versions sont là-bas.
+
 # Sténo
 
 *[English](README.md) · Français*
