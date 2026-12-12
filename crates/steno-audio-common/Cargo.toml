@@ -59,7 +59,7 @@ webrtc-audio-processing = { version = "2.1", features = ["bundled"], optional = 
 sonora = { version = "0.3", optional = true }
 # `speech`. Already in the tree (steno-core, tokio…): the Win32 calls std has no API for (whether
 # the process that left a partial model download still runs, the number of physical cores).
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_SystemInformation", "Win32_System_Threading"], optional = true }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_SystemInformation", "Win32_System_Threading"], optional = true }
 
 [dev-dependencies]
 tempfile = "3"
