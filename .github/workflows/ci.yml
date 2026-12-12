@@ -55,7 +55,7 @@ jobs:
       # not find native static library"). Without the folder, it unpacks the library again.
       - name: Drop the sherpa-onnx folder the cache emptied
         run: rm -rf target/sherpa-onnx-prebuilt
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # The newest 26.x, not the one cached on the runner: security releases apply at once.
           node-version: 26
@@ -118,7 +118,7 @@ jobs:
           toolchain: "1.100.1" # exact version, bumped on purpose: CONTRIBUTING.md
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # The newest 26.x, not the one cached on the runner: security releases apply at once.
           node-version: 26
@@ -178,7 +178,7 @@ jobs:
         with:
           toolchain: "1.94"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # The newest 26.x, not the one cached on the runner: security releases apply at once.
           node-version: 26
@@ -219,7 +219,7 @@ jobs:
       # not find native static library"). Without the folder, it unpacks the library again.
       - name: Drop the sherpa-onnx folder the cache emptied
         run: rm -rf target/sherpa-onnx-prebuilt
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # The newest 26.x, not the one cached on the runner: security releases apply at once.
           node-version: 26
@@ -361,7 +361,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ hashFiles('Cargo.toml', '.cargo/config.toml') }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # The newest 26.x, not the one cached on the runner: security releases apply at once.
           node-version: 26
@@ -476,7 +476,7 @@ jobs:
           fi
           ls -l "$dir"
           echo "SHERPA_ONNX_ARCHIVE_DIR=$(cygpath -w "$dir")" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # The newest 26.x, not the one cached on the runner: security releases apply at once.
           node-version: 26
@@ -561,7 +561,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: installer-${{ hashFiles('Cargo.toml', '.cargo/config.toml') }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # The newest 26.x, not the one cached on the runner: security releases apply at once.
           node-version: 26
