@@ -2482,9 +2482,11 @@ not decode gives no reference.
 ### Update metadata
 
 The description of the latest release, read from GitHub's API when checking for updates
-(`crates/steno-core/src/updates/mod.rs`); only a strict `vX.Y.Z` tag is offered. What the interface
-is given (`UpdateStatus`): `url`, the release page, only when it is an https link of at most 500
-bytes that passes the link check and points to this repository's releases
+(`crates/steno-core/src/updates/mod.rs`): that of `GetSteno/Steno`, or of `NakileSolutions/Steno`
+(where versions up to 1.0.1 were published, `docs/decisions.md` D-010) while the former has none;
+only a strict `vX.Y.Z` tag is offered. What the interface is given (`UpdateStatus`): `url`, the
+release page, only when it is an https link of at most 500 bytes that passes the link check and
+points to the releases of one of those two repositories
 (`https://github.com/<repository>/releases/…`), `null` otherwise; `notes`, the release's body as a
 multi-line text cut at 20,000 characters (`null` when empty); `published_at` only when it is an RFC
 3339 time of at most 64 bytes, `null` otherwise.

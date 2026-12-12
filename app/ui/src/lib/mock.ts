@@ -916,7 +916,7 @@ export function createMockBackend(): Backend {
 
   // --- Mises à jour (version 0.2.0 publiée) ---
   const updateStatus: UpdateStatus = {
-    current: '0.1.0', latest: '0.2.0', available: true, url: 'https://github.com/NakileSolutions/Steno/releases/tag/v0.2.0',
+    current: '0.1.0', latest: '0.2.0', available: true, url: 'https://github.com/GetSteno/Steno/releases/tag/v0.2.0',
     notes: '## Nouveautés\n- Contexte et documents dans le compte rendu\n- Formats de sortie personnalisés', published_at: iso(new Date()),
     checked_at: iso(new Date()), state: 'idle', message: null, source_dir: '/Users/camille/dev/steno', can_install: true, prebuilt_fallback: false, log_path: null,
   };

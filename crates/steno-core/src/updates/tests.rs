@@ -1,5 +1,5 @@
 use super::explain::{FAILURE_CAUSES, INSTALL_SCRIPT, explain_failure, sources_blocker};
-use super::install::{app_dir_of, build_release};
+use super::install::{app_dir_of, build_release, fetch_origin};
 use super::sshsig::testing::TestKey;
 use super::verify::{check_release_commit, git};
 use super::*;
@@ -805,6 +805,10 @@ fn official_repository() {
         "https://moi@github.com/NakileSolutions/Steno.git",
         "ssh://git@ssh.github.com:443/NakileSolutions/Steno.git",
         "ssh://git@github.com:22/NakileSolutions/Steno.git",
+        "https://github.com/GetSteno/Steno.git",
+        "https://github.com/getsteno/steno",
+        "git@github.com:GetSteno/Steno.git",
+        "ssh://git@ssh.github.com:443/GetSteno/Steno.git",
     ] {
         assert!(official_remote(u), "{u}");
     }
@@ -817,11 +821,116 @@ fn official_repository() {
         "https://github.com@evil.example/NakileSolutions/Steno.git",
         "ssh://git@github.com:2222/NakileSolutions/Steno.git",
         "ssh://git@evil.example/NakileSolutions/Steno.git",
+        "https://github.com/GetSteno/Steno-Server.git",
+        "https://github.com/GetSteno/Steno/../autre.git",
         "/Users/moi/miroir/Steno",
         "",
     ] {
         assert!(!official_remote(u), "{u}");
     }
+}
+
+/// A clone of the repository Sténo lived in up to 1.0.1 moves to GetSteno with the same
+/// protocol, user, port and suffix (D-010); any other address stays as it is.
+#[test]
+fn a_clone_of_the_legacy_repository_moves_to_getsteno() {
+    for (old, new) in [
+        ("https://github.com/NakileSolutions/Steno.git", "https://github.com/GetSteno/Steno.git"),
+        ("https://github.com/nakilesolutions/steno/", "https://github.com/GetSteno/Steno/"),
+        ("  git@github.com:NakileSolutions/Steno\n", "git@github.com:GetSteno/Steno"),
+        ("https://moi@github.com/NakileSolutions/Steno", "https://moi@github.com/GetSteno/Steno"),
+        ("ssh://git@ssh.github.com:443/NakileSolutions/Steno.git", "ssh://git@ssh.github.com:443/GetSteno/Steno.git"),
+    ] {
+        assert_eq!(moved_remote(old).as_deref(), Some(new), "{old}");
+        assert!(official_remote(new), "{new}");
+    }
+    for same in [
+        "https://github.com/GetSteno/Steno.git",
+        "https://github.com/NakileSolutions/Steno-fork.git",
+        "https://evil.example/NakileSolutions/Steno.git",
+        "/Users/moi/miroir/Steno",
+        "",
+    ] {
+        assert_eq!(moved_remote(same), None, "{same}");
+    }
+}
+
+/// A bare repository at `dir` with one commit on `main` and the tag `tag`.
+fn bare_with_tag(dir: &Path, tag: &str) {
+    let work = dir.with_extension("work");
+    let g = |d: &Path, args: &[&str]| {
+        let o = test_git(d).args(args).output().unwrap();
+        assert!(o.status.success(), "{args:?} : {}", String::from_utf8_lossy(&o.stderr));
+    };
+    std::fs::create_dir_all(&work).unwrap();
+    g(&work, &["init", "-q", "-b", "main"]);
+    g(&work, &["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", tag]);
+    g(&work, &["tag", tag]);
+    g(&work, &["clone", "-q", "--bare", work.to_str().unwrap(), dir.to_str().unwrap()]);
+}
+
+/// A clone whose `origin` is `url`; `insteadOf` rules send `https://github.com/<owner>/` and
+/// `git@github.com:<owner>/` to the folder `<root>/<owner>/`, which holds `Steno.git` or nothing.
+fn clone_following(root: &Path, url: &str) -> PathBuf {
+    let clone = root.join("clone");
+    std::fs::create_dir_all(&clone).unwrap();
+    let g = |args: &[&str]| {
+        let o = test_git(&clone).args(args).output().unwrap();
+        assert!(o.status.success(), "{args:?} : {}", String::from_utf8_lossy(&o.stderr));
+    };
+    g(&["init", "-q", "-b", "main"]);
+    g(&["remote", "add", "origin", url]);
+    // `file:///C:/…` on Windows, `file:///tmp/…` elsewhere.
+    let root_url = root.display().to_string().replace('\\', "/");
+    let root_url = format!("file://{}{root_url}", if root_url.starts_with('/') { "" } else { "/" });
+    for owner in ["NakileSolutions", "GetSteno"] {
+        std::fs::create_dir_all(root.join(owner)).unwrap();
+        let base = format!("url.{root_url}/{owner}/.insteadOf");
+        g(&["config", "--add", &base, &format!("https://github.com/{owner}/")]);
+        g(&["config", "--add", &base, &format!("git@github.com:{owner}/")]);
+    }
+    clone
+}
+
+fn tags(dir: &Path) -> String {
+    String::from_utf8(test_git(dir).args(["tag", "--list"]).output().unwrap().stdout).unwrap().trim().to_string()
+}
+
+fn origin(dir: &Path) -> String {
+    git(dir, &["config", "--get", "remote.origin.url"]).unwrap()
+}
+
+#[test]
+fn an_update_moves_the_legacy_origin_to_getsteno() {
+    let d = tempfile::tempdir().unwrap();
+    bare_with_tag(&d.path().join("NakileSolutions/Steno.git"), "v1.0.1");
+    bare_with_tag(&d.path().join("GetSteno/Steno.git"), "v1.0.2");
+    let (old, new) = ("https://github.com/NakileSolutions/Steno.git", "https://github.com/GetSteno/Steno.git");
+    let clone = clone_following(d.path(), old);
+    let log_path = d.path().join("update.log");
+    let mut log = std::fs::File::create(&log_path).unwrap();
+    fetch_origin(&clone, &mut log).unwrap();
+    assert_eq!(origin(&clone), new);
+    assert_eq!(tags(&clone), "v1.0.2", "fetched from the new repository");
+    assert!(std::fs::read_to_string(&log_path).unwrap().contains(&format!("origin : {old} → {new}")));
+    // Moved once: the next update fetches the new repository directly.
+    fetch_origin(&clone, &mut log).unwrap();
+    assert_eq!(origin(&clone), new);
+}
+
+#[test]
+fn before_the_move_the_legacy_origin_is_kept() {
+    let d = tempfile::tempdir().unwrap();
+    // GetSteno/Steno does not exist yet.
+    bare_with_tag(&d.path().join("NakileSolutions/Steno.git"), "v1.0.1");
+    let old = "git@github.com:NakileSolutions/Steno.git";
+    let clone = clone_following(d.path(), old);
+    let log_path = d.path().join("update.log");
+    let mut log = std::fs::File::create(&log_path).unwrap();
+    fetch_origin(&clone, &mut log).unwrap();
+    assert_eq!(origin(&clone), old, "origin put back as it was");
+    assert_eq!(tags(&clone), "v1.0.1", "fetched from the legacy repository");
+    assert!(std::fs::read_to_string(&log_path).unwrap().contains(&format!("origin reste {old}")));
 }
 
 #[test]
@@ -841,6 +950,8 @@ fn only_the_repository_s_release_pages_are_linked() {
     assert_eq!(release_page(&page).as_deref(), Some(page.as_str()));
     let upper = format!("HTTPS://GitHub.com/{REPO}/releases/tag/v0.9.0");
     assert_eq!(release_page(&upper).as_deref(), Some(upper.as_str()));
+    let legacy = format!("https://github.com/{LEGACY_REPO}/releases/tag/v1.0.1");
+    assert_eq!(release_page(&legacy).as_deref(), Some(legacy.as_str()), "the page of the bridge release (D-010)");
     let base = format!("https://github.com/{REPO}/releases/tag/");
     let at_limit = format!("{base}{}", "9".repeat(MAX_RELEASE_URL_BYTES - base.len()));
     assert_eq!(release_page(&at_limit).as_deref(), Some(at_limit.as_str()));

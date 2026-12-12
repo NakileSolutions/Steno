@@ -17,7 +17,11 @@
 # (< FIRST_SIGNED) are checked with their GitHub attestation instead, which needs the GitHub CLI.
 set -eu
 
-REPO=NakileSolutions/Steno
+REPO=GetSteno/Steno
+# Where Sténo was published up to 1.0.1 (docs/decisions.md, D-010): looked up when REPO does not
+# have the release (before the move), and where the versions released before signed checksums
+# (< FIRST_SIGNED) were built and attested.
+LEGACY_REPO=NakileSolutions/Steno
 APP_DIR=${APP_DIR:-/Applications}
 BIN_DIR=${BIN_DIR:-$HOME/.local/bin}
 
@@ -72,8 +76,11 @@ macos_version() {
 # Version: argument, otherwise the latest published release.
 VERSION=${1:-}
 if [ -z "$VERSION" ]; then
-  VERSION=$(curl -fsSL -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/releases/latest" \
-    | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -1)
+  for R in "$REPO" "$LEGACY_REPO"; do
+    VERSION=$(curl -fsSL -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$R/releases/latest" 2>/dev/null \
+      | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -1)
+    [ -z "$VERSION" ] || break
+  done
   [ -n "$VERSION" ] || fail "could not find the latest release of $REPO."
 fi
 VERSION=${VERSION#v}
@@ -106,18 +113,25 @@ esac
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-URL="https://github.com/$REPO/releases/download/v$VERSION"
 say "Downloading Sténo ${VERSION}…"
-curl -fL --retry 3 --progress-bar -o "$TMP/$FILE" "$URL/$FILE" || fail "download failed: $URL/$FILE"
+URL=
+for R in "$REPO" "$LEGACY_REPO"; do
+  if curl -fL --retry 3 --progress-bar -o "$TMP/$FILE" "https://github.com/$R/releases/download/v$VERSION/$FILE"; then
+    URL="https://github.com/$R/releases/download/v$VERSION"
+    break
+  fi
+  [ "$R" = "$LEGACY_REPO" ] || say "Not found in $R, trying ${LEGACY_REPO}…"
+done
+[ -n "$URL" ] || fail "download failed: $FILE of v$VERSION (https://github.com/$REPO/releases)"
 if older "$VERSION" "$FIRST_SIGNED"; then
   # Released before signed checksums: GitHub attestation, checked with the GitHub CLI.
   command -v gh >/dev/null || fail "Sténo $VERSION predates signed releases: the GitHub CLI (gh) is needed to verify it.
   macOS: brew install gh    Debian / Ubuntu: sudo apt install gh    Or install a recent version."
   curl -fsSL --retry 3 -o "$TMP/$FILE.sigstore.json" "$URL/$FILE.sigstore.json" \
     || fail "the attestation of $FILE is missing from the release: not installing."
-  say "Verifying that it was built by $REPO's Release workflow from tag v${VERSION}…"
-  gh attestation verify "$TMP/$FILE" --bundle "$TMP/$FILE.sigstore.json" --repo "$REPO" \
-    --signer-workflow "$REPO/.github/workflows/release.yml" --source-ref "refs/tags/v$VERSION" >/dev/null \
+  say "Verifying that it was built by $LEGACY_REPO's Release workflow from tag v${VERSION}…"
+  gh attestation verify "$TMP/$FILE" --bundle "$TMP/$FILE.sigstore.json" --repo "$LEGACY_REPO" \
+    --signer-workflow "$LEGACY_REPO/.github/workflows/release.yml" --source-ref "refs/tags/v$VERSION" >/dev/null \
     || fail "verification failed: this file does not come from the expected release. Nothing was installed."
 else
   curl -fsSL --retry 3 -o "$TMP/SHA256SUMS" "$URL/SHA256SUMS" \

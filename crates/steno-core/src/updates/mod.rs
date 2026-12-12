@@ -40,8 +40,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Dépôt public dont on suit les versions.
-pub(crate) const REPO: &str = "NakileSolutions/Steno";
+/// Public repository whose releases are followed.
+pub(crate) const REPO: &str = "GetSteno/Steno";
+/// Where Sténo was published up to 1.0.1 (`docs/decisions.md`, D-010). It stays frozen at 1.0.1,
+/// the version that moves installs to [`REPO`]: older apps find that version there, an app that
+/// cannot reach [`REPO`] yet still checks it, and a source clone that fetches from it is moved to
+/// [`REPO`] at its next update.
+pub(crate) const LEGACY_REPO: &str = "NakileSolutions/Steno";
 /// Version de ce binaire.
 pub(crate) const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
@@ -57,9 +62,11 @@ pub(crate) fn valid_version(v: &str) -> bool {
     parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.len() <= 9 && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Official repository address: GitHub over HTTPS or SSH (trailing `.git` optional), with or
-/// without a user (`https://me@github.com/…`) and the usual SSH ports (`ssh.github.com:443`, `:22`).
-pub(crate) fn official_remote(url: &str) -> bool {
+/// The `owner/name` path of a GitHub repository address over HTTPS or SSH (trailing `.git` and
+/// `/` removed), with or without a user (`https://me@github.com/…`), on the usual SSH ports
+/// (`ssh.github.com:443`, `:22`), and the byte where that path starts in the trimmed address.
+/// `None` for any other host or port.
+fn github_path(url: &str) -> Option<(usize, &str)> {
     let u = url.trim();
     let path = if let Some(rest) = u.strip_prefix("https://").or_else(|| u.strip_prefix("ssh://")) {
         let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
@@ -70,16 +77,31 @@ pub(crate) fn official_remote(url: &str) -> bool {
             ["github.com", "github.com:22", "ssh.github.com:443"].contains(&host.as_str())
         };
         if !ok {
-            return false;
+            return None;
         }
         path
     } else {
-        let Some(path) = u.strip_prefix("git@github.com:") else { return false };
-        path
+        u.strip_prefix("git@github.com:")?
     };
+    let start = u.len() - path.len();
     let path = path.trim_end_matches('/');
-    let path = path.strip_suffix(".git").unwrap_or(path);
-    path.eq_ignore_ascii_case(REPO)
+    Some((start, path.strip_suffix(".git").unwrap_or(path)))
+}
+
+/// Official repository address: [`REPO`] or [`LEGACY_REPO`] on GitHub (see [`github_path`]).
+pub(crate) fn official_remote(url: &str) -> bool {
+    github_path(url).is_some_and(|(_, path)| path.eq_ignore_ascii_case(REPO) || path.eq_ignore_ascii_case(LEGACY_REPO))
+}
+
+/// The address of [`REPO`] that replaces `url` when `url` is the address of [`LEGACY_REPO`]: same
+/// protocol, user, port and suffix. `None` for any other address.
+pub(crate) fn moved_remote(url: &str) -> Option<String> {
+    let u = url.trim();
+    let (start, path) = github_path(u)?;
+    if !path.eq_ignore_ascii_case(LEGACY_REPO) {
+        return None;
+    }
+    Some(format!("{}{REPO}{}", u.get(..start)?, u.get(start + path.len()..)?))
 }
 
 /// État des mises à jour, tel qu'affiché par l'interface (`steno://update`).
@@ -162,12 +184,15 @@ const MAX_RELEASE_NOTES_CHARS: usize = 20_000;
 const MAX_RELEASE_DATE_BYTES: usize = 64;
 
 /// What the interface is given of a release (docs/contracts.md §9, Update metadata): its page
-/// only when it is an https link to this repository's releases on github.com, its notes with their
+/// only when it is an https link to the releases of [`REPO`] or [`LEGACY_REPO`] on github.com, its notes with their
 /// line breaks written `\n` and cut to their limit, its date only when it is an RFC 3339 time.
 fn release_page(url: &str) -> Option<String> {
     let url = crate::inbound::url::checked_url(url, MAX_RELEASE_URL_BYTES, &["https"])?;
-    let releases = format!("https://github.com/{REPO}/releases/");
-    url.get(..releases.len()).is_some_and(|start| start.eq_ignore_ascii_case(&releases)).then_some(url)
+    let ours = [REPO, LEGACY_REPO].iter().any(|repo| {
+        let releases = format!("https://github.com/{repo}/releases/");
+        url.get(..releases.len()).is_some_and(|start| start.eq_ignore_ascii_case(&releases))
+    });
+    ours.then_some(url)
 }
 
 /// The release notes as they are shown (see [`release_page`]); `None` when empty.
@@ -180,12 +205,22 @@ fn release_date(at: &str) -> Option<String> {
     (at.len() <= MAX_RELEASE_DATE_BYTES && crate::inbound::date::rfc3339("published_at", at).is_ok()).then(|| at.to_string())
 }
 
-/// Dernière version publiée. `Ok(None)` : aucune version publiée.
+/// Latest published release: that of [`REPO`], or of [`LEGACY_REPO`] while [`REPO`] has none
+/// (before the move). `Ok(None)`: no release published.
 fn fetch_latest() -> Result<Option<Release>> {
-    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
+    match fetch_latest_of(REPO)? {
+        Some(release) => Ok(Some(release)),
+        None => fetch_latest_of(LEGACY_REPO),
+    }
+}
+
+/// Latest published release of `repo`. `Ok(None)`: no release published, or no such repository.
+/// A redirection (renamed or moved repository) is followed, over https only.
+fn fetch_latest_of(repo: &str) -> Result<Option<Release>> {
+    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
     let curl = crate::paths::resolve_program("curl");
     let out = crate::paths::command(curl.context("curl introuvable")?)
-        .args(["-sS", "--max-time", "20", "-w", "\n%{http_code}"])
+        .args(["-sS", "-L", "--proto-redir", "=https", "--max-redirs", "3", "--max-time", "20", "-w", "\n%{http_code}"])
         .args(["-H", "Accept: application/vnd.github+json", "-H", "User-Agent: steno-updater"])
         .arg(&url)
         .output()

@@ -231,7 +231,9 @@ tag or the latest `main`.
   included), without the user's `.curlrc`, and stops beyond the catalogue's size; the download is
   refused when the disk lacks room. No data is sent during this download.
 - **Updates**: at startup and then every 6 hours, Sténo reads the latest published version
-  from GitHub's public API (`api.github.com`), with no authentication and no personal data.
+  from GitHub's public API (`api.github.com`), with no authentication and no personal data:
+  the releases of `GetSteno/Steno`, or of `NakileSolutions/Steno` while the former has none
+  (D-010).
   This can be turned off in Settings → Updates. Only the latest release is offered, and it is
   installed when you click "Install" (or `steno update --install`), or by itself if you turn
   on automatic install (off by default); never during a meeting. A failed install leaves the
@@ -239,7 +241,8 @@ tag or the latest `main`.
   - **Prebuilt release** (installed with `scripts/install.sh` or the `.deb`): the app runs the
     copy of `scripts/install.sh` embedded in the version already installed. It downloads the
     package, `SHA256SUMS` and `SHA256SUMS.sig` from the release on `github.com`
-    (`NakileSolutions/Steno/releases/download/vX.Y.Z/`), and installs the package only if its
+    (`GetSteno/Steno/releases/download/vX.Y.Z/`, or `NakileSolutions/Steno`, where versions up
+    to 1.0.1 were published: `docs/decisions.md`, D-010), and installs the package only if its
     SHA-256 is listed in `SHA256SUMS` and that file is signed by the release key the script
     carries (`ssh-keygen -Y verify`, namespace `steno-release`; the same key as
     `crates/steno-core/release-signers`, kept identical by a test). Nothing is installed if a

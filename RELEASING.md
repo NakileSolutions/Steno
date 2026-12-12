@@ -156,6 +156,11 @@ Without `--bundle`, `gh` fetches the attestation from GitHub instead.
 
 ## Rules
 
+- Versions are published on `GetSteno/Steno` only. `NakileSolutions/Steno`, where Sténo lived up
+  to 1.0.1, stays archived at 1.0.1, the version that moves installs to `GetSteno/Steno`
+  (`docs/decisions.md`, D-010): never push a tag or publish a release there, and never delete
+  that repository or its 1.0.1 release.
+
 - `main` only accepts pull requests, with green CI and signed commits. The ruleset requires the
   `CI` check (`.github/rulesets/main.json`), which passes only when every CI job passed or was
   skipped by its path filter. The files in `.github/rulesets/` are the source of truth for the

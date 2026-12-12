@@ -27,7 +27,7 @@ $ErrorActionPreference = 'Stop'
 # Invoke-WebRequest is many times slower while it draws a progress bar.
 $ProgressPreference = 'SilentlyContinue'
 
-$Repo = 'NakileSolutions/Steno'
+$Repo = 'GetSteno/Steno'
 # Release keys: the key lines of crates/steno-core/release-signers (a test keeps them identical).
 $ReleaseSigners = 'contact@getsteno.app namespaces="git,steno-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMAIevH2R7H67cal0qhf8Mq2mCukK9br0G6TkfNgHbws'
 $Namespace = 'steno-release'

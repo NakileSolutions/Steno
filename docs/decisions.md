@@ -480,3 +480,54 @@ other repository.
 
 D-001 (confidential meetings). Server repository: `GetSteno/Steno-Server`. No issue yet. Decided
 by the maintainer.
+
+---
+
+## D-010 — Sténo moves to the GetSteno organization; NakileSolutions/Steno stays frozen at 1.0.1
+
+- **Date**: 2026-12-12
+- **Status**: accepted
+- **Replaces**: `NakileSolutions/Steno` as the repository the app follows for updates
+  (`crates/steno-core/src/updates/`, `scripts/install.sh`, `scripts/install.ps1`), and the
+  repository named in `README.md`, `README.fr.md`, `SECURITY.md`, `RELEASING.md` and the issue
+  templates.
+
+### Context
+
+Sténo's repository belongs to a personal account. The maintainer wants it in the `GetSteno`
+organization, where the server repository (D-009) already is, without leaving installed apps
+behind. Apps up to 1.0.0 look for updates at `api.github.com/repos/NakileSolutions/Steno` without
+following redirections: after a plain transfer, GitHub answers 301 and those apps would never
+see a new version. A source install also checks that its clone's `origin` is that repository.
+
+### Decision
+
+1. Development and releases continue in `GetSteno/Steno`, which keeps the history, issues, pull
+   requests and stars (repository transfer).
+2. Version 1.0.1 is the bridge. It looks for updates in `GetSteno/Steno` first, then in
+   `NakileSolutions/Steno` while the former has no release; it accepts a clone of either
+   repository, and moves a clone whose `origin` is `NakileSolutions/Steno` to the matching
+   address of `GetSteno/Steno` at its next update (back to the old address if that fetch fails).
+   Its installer downloads from `GetSteno/Steno`, then from `NakileSolutions/Steno`.
+3. Right after the transfer, a new `NakileSolutions/Steno` is created with the history up to
+   1.0.1, its tags and the 1.0.1 release (the same signed files), then archived. Apps up to 1.0.0
+   find 1.0.1 there, by either install method, and move to `GetSteno/Steno` from it.
+4. No release is ever published in `NakileSolutions/Steno` again, and that repository and its
+   1.0.1 release are never deleted.
+5. Trust does not depend on the repository's name: tags and `SHA256SUMS` stay signed by the
+   release key of `crates/steno-core/release-signers`, unchanged.
+
+### Consequences
+
+- Recreating `NakileSolutions/Steno` removes GitHub's redirection from the old address: links to
+  its issues and pull requests no longer lead to `GetSteno/Steno`. Its README points there.
+- After the transfer, a pull request replaces the repository's name in the scripts, the docs and
+  the issue templates; `getsteno.app/install` redirects to `GetSteno/Steno`.
+- Versions before 0.7.1 (no signed `SHA256SUMS`) are still checked against the attestations of
+  `NakileSolutions/Steno`, where they were built.
+- Apps that never install 1.0.1 keep their version; installing 1.0.1 by hand (`install.sh` or
+  the app) moves them.
+
+### Related
+
+D-009. Decided by the maintainer.

@@ -151,7 +151,7 @@ fn run_install(dir: &Path, tag: &str, log: &Path) -> Result<()> {
         Some(url) if official_remote(&url) => {}
         other => bail!("les sources ne suivent pas le dépôt officiel ({}) : mettez à jour à la main", other.unwrap_or_default()),
     }
-    git(dir, &["fetch", "--tags", "--force", "origin"])?;
+    fetch_origin(dir, &mut f)?;
     let oid =
         git(dir, &["rev-parse", "--verify", &format!("refs/tags/{tag}^{{commit}}")]).with_context(|| format!("tag {tag} introuvable"))?;
     let signature = verify_tag(dir, tag, RELEASE_SIGNERS)?;
@@ -159,6 +159,36 @@ fn run_install(dir: &Path, tag: &str, log: &Path) -> Result<()> {
     build_release(dir, tag, &oid, &mut f, log)?;
     writeln!(f, "=== terminé ===")?;
     Ok(())
+}
+
+/// Fetches `origin` with its tags. A clone whose `origin` is still the address of
+/// [`LEGACY_REPO`] is moved to the matching address of [`REPO`] first (written to `log`); if that
+/// fetch fails (before the move, or GitHub unreachable), `origin` gets its address back and the
+/// legacy repository is fetched as before.
+pub(super) fn fetch_origin(dir: &Path, log: &mut std::fs::File) -> Result<()> {
+    use std::io::Write;
+    let fetch = ["fetch", "--tags", "--force", "origin"];
+    // The address as configured (not rewritten by `insteadOf`), so that it can be put back as is.
+    let configured = git(dir, &["config", "--get", "remote.origin.url"]).ok();
+    if let Some((old, new)) = configured.as_deref().and_then(|old| Some((old, moved_remote(old)?))) {
+        git(dir, &["remote", "set-url", "origin", &new])?;
+        // Never wait for a password: the official repository is public.
+        let moved = crate::paths::command("git")
+            .arg("-C")
+            .arg(dir)
+            .args(fetch)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .context("git introuvable")?;
+        if moved.status.success() {
+            writeln!(log, "origin : {old} → {new}")?;
+            return Ok(());
+        }
+        writeln!(log, "{new} : {} ; origin reste {old}", String::from_utf8_lossy(&moved.stderr).trim())?;
+        git(dir, &["remote", "set-url", "origin", old])?;
+    }
+    git(dir, &fetch).map(drop)
 }
 
 /// File in the clone's git folder naming the release commit whose build started and did not
