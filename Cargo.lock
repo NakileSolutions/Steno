@@ -1145,7 +1145,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -2588,12 +2588,12 @@ dependencies = [
 
 [[package]]
 name = "jiff"
-version = "1.0.3"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "107f2e89536b6818514025f6787b0d94d819e54fe3b40365275fc753de485b3f"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
 dependencies = [
- "jiff-core 1.0.2",
- "jiff-static 1.0.3",
+ "jiff-core 1.1.1",
+ "jiff-static 1.1.1",
  "jiff-tzdb 1.0.0",
  "jiff-tzdb-platform 1.0.0",
  "log",
@@ -2614,9 +2614,9 @@ dependencies = [
 
 [[package]]
 name = "jiff-core"
-version = "1.0.2"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d44c923edf2bf456a982253f1a9ee1f6e89e421dffd0065d9b9a581da0def58f"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
 dependencies = [
  "log",
 ]
@@ -2635,11 +2635,11 @@ dependencies = [
 
 [[package]]
 name = "jiff-static"
-version = "1.0.3"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4996f71e569e3a3e32b925c28ef8f0027dc30bb1d594b33eeda409eea185f5c8"
+checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
 dependencies = [
- "jiff-core 1.0.2",
+ "jiff-core 1.1.1",
  "proc-macro2",
  "quote",
  "syn 3.0.10",
@@ -4503,7 +4503,7 @@ dependencies = [
  "indexmap 1.9.3",
  "indexmap 2.14.2",
  "jiff 0.2.46",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "schemars 0.9.0",
  "schemars 1.2.3",
  "serde_core",
@@ -4879,7 +4879,7 @@ dependencies = [
  "bzip2 0.5.2",
  "crossbeam-channel",
  "dirs 7.0.0",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "regex",
  "serde_json",
  "sha2 0.10.9",
@@ -4902,7 +4902,7 @@ dependencies = [
  "anyhow",
  "crossbeam-channel",
  "dirs 7.0.0",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "libc",
  "libpulse-binding",
  "rusqlite",
@@ -4938,7 +4938,7 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "futures-util",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "regex",
  "rusqlite",
  "serde",
@@ -4969,7 +4969,7 @@ dependencies = [
  "dirs 7.0.0",
  "ed25519-dalek",
  "flate2",
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "libc",
  "pdf-extract",
  "quick-xml",
@@ -5008,7 +5008,7 @@ dependencies = [
 name = "steno-protocol"
 version = "1.0.1"
 dependencies = [
- "jiff 1.0.3",
+ "jiff 1.1.1",
  "serde",
  "serde_json",
 ]
@@ -6637,9 +6637,9 @@ checksum = "d4ca08e5ef825b65b056d9efbd95c8750683f0a6d0466d02e96dc2e4e360f3d2"
 
 [[package]]
 name = "which"
-version = "8.0.6"
+version = "8.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bae2f2b2b816647a1cab1acc91f5bd20812d53cb344382635ec2181940c8034f"
+checksum = "02dcfab1bfc27ac683a5d3575510a6790986484b7ff56ccfc0aece0ec490f7db"
 dependencies = [
  "libc",
 ]
