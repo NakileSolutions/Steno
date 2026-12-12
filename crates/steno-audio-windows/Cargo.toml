@@ -54,7 +54,7 @@ windows = { version = "0.62", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 # Microphone privacy settings (read only), safe API. Already in the tree (Tauri).
-windows-registry = "0.6"
+windows-registry = "0.101"
 
 [target.'cfg(windows)'.dev-dependencies]
 steno-audio-common = { workspace = true, features = ["speech", "test-support"] }
