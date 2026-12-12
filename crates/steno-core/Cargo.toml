@@ -53,7 +53,7 @@ libc = "0.2"
 # Already in the tree (tokio, which, tempfile…): the Win32 calls std has no API for (the user's
 # PATH in the registry, whether a process still runs, Job Objects for agent processes, owner-only
 # access lists, memory and free disk space, the user's locale).
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Security",
